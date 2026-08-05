@@ -1,0 +1,62 @@
+/** 自定义 Element Plus 样式 */
+
+:root {
+  --el-color-primary: #00ae78;
+  --el-color-primary-light-3: #4db796;
+  --el-color-primary-light-5: #80cbb4;
+  --el-color-primary-light-7: #b3dfd2;
+  --el-color-primary-light-8: #cce9e1;
+  --el-color-primary-light-9: #e5f4ef;
+  --el-color-primary-dark-2: #008b60;
+}
+
+// 卡片
+.el-card {
+  background-color: var(--el-bg-color);
+}
+
+// 分页
+.el-pagination {
+  // 参考 Bootstrap 的响应式设计 WIDTH = 768
+  @media screen and (max-width: 768px) {
+    .el-pagination__total,
+    .el-pagination__sizes,
+    .el-pagination__jump,
+    .btn-prev,
+    .btn-next {
+      display: none !important;
+    }
+  }
+}
+
+// 表格滚动条加粗
+.el-table {
+  .el-scrollbar__bar.is-horizontal {
+    height: 10px !important;
+    > div {
+      border-radius: 5px;
+    }
+  }
+  .el-scrollbar__bar.is-vertical {
+    width: 10px !important;
+    > div {
+      border-radius: 5px;
+    }
+  }
+
+  // 兼容原生滚动条加粗
+  .el-scrollbar__wrap::-webkit-scrollbar,
+  .el-table__body-wrapper::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  .el-scrollbar__wrap::-webkit-scrollbar-thumb,
+  .el-table__body-wrapper::-webkit-scrollbar-thumb {
+    border-radius: 5px;
+    background: #90939955;
+  }
+  .el-scrollbar__wrap::-webkit-scrollbar-thumb:hover,
+  .el-table__body-wrapper::-webkit-scrollbar-thumb:hover {
+    background: #90939977;
+  }
+}

@@ -1,0 +1,35 @@
+/** Element Plus 相关 */
+
+// 侧边栏的 item 的 popper
+.el-popper {
+  .el-menu {
+    background-color: var(--v3-sidebar-menu-bg-color);
+    .el-menu-item {
+      background-color: var(--v3-sidebar-menu-bg-color);
+      color: var(--v3-sidebar-menu-text-color);
+      &.is-active,
+      &:hover {
+        background-color: var(--v3-sidebar-menu-hover-bg-color);
+        color: var(--el-color-primary);
+      }
+    }
+    .el-sub-menu__title {
+      background-color: var(--v3-sidebar-menu-bg-color);
+      color: var(--v3-sidebar-menu-text-color);
+      &:hover {
+        background-color: var(--v3-sidebar-menu-hover-bg-color);
+        color: var(--el-color-primary);
+      }
+    }
+    .el-sub-menu {
+      &.is-active {
+        > .el-sub-menu__title {
+          color: var(--el-color-primary);
+        }
+      }
+    }
+  }
+  .el-menu--horizontal {
+    border: none;
+  }
+}

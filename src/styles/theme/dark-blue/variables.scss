@@ -1,0 +1,13 @@
+/** dark-blue 主题下的变量 */
+
+// 主题名称
+$theme-name: "dark-blue";
+// 主题背景颜色
+$theme-bg-color: #001b44;
+
+// 覆盖默认的菜单背景色变量
+:root {
+  --v3-sidebar-menu-bg-color: #fff;
+  --v3-sidebar-menu-hover-bg-color: #e6f7f2;
+  --v3-sidebar-menu-text-color: #000000;
+}
