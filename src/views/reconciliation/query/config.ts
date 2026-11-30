@@ -26,3 +26,17 @@ export const billTypeAndFeeColumns = [
   // { prop: "cancellationFee", label: "退订费", width: "120", align: "right" },
   // { prop: "serviceFee", label: "服务费", width: "120", align: "right" }
 ]
+
+// 交易类 v0.41：订票、退票及改签的金额字段（单位：分）。
+export const trainFeeColumns = [
+  { prop: "billType", label: "账单类型", width: "100", align: "center" },
+  { prop: "ticketPriceAll", label: "总票价", width: "120", align: "right" },
+  { prop: "ticketPrice", label: "原票面价格", width: "120", align: "right" },
+  { prop: "returnPrice", label: "退票款", width: "120", align: "right" },
+  { prop: "refundCost", label: "退票手续费", width: "120", align: "right" },
+  { prop: "resignReturnCost", label: "改签退票费", width: "120", align: "right" },
+  { prop: "resignFee", label: "改签费", width: "120", align: "right" },
+  { prop: "returnTotal", label: "改签差价", width: "120", align: "right" },
+  { prop: "returnFact", label: "改签实际总退款", width: "145", align: "right" },
+  { prop: "amount", label: "改签实际支付金额", width: "155", align: "right" }
+]

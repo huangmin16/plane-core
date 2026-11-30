@@ -1,6 +1,24 @@
 // Only endpoints transcribed from 查询类 v0.42 / 财务类 v0.29.
 const base = "https://api.12306.cn/tmc/test/train/"
 export const officialInterfaces = {
+  invoiceQuery: {
+    title: "电子发票查询",
+    path: "invoice/queryInvoice/v0.1",
+    method: "POST",
+    source: "电子发票管理类 §2.3"
+  },
+  invoiceApply: {
+    title: "电子发票开具申请",
+    path: "invoice/applyInvoice/v0.1",
+    method: "POST",
+    source: "电子发票管理类 §2.1"
+  },
+  invoiceChange: {
+    title: "电子发票换开申请",
+    path: "invoice/changeInvoice/v0.1",
+    method: "POST",
+    source: "电子发票管理类 §2.2"
+  },
   order: { title: "火车票订单查询", path: "order/queryMyOrder/v0.5", method: "POST", source: "查询类 §2.8 / 50页" },
   sale: {
     title: "售票票款明细",
@@ -120,4 +138,19 @@ export const officialInterfaces = {
 export type OfficialInterface = keyof typeof officialInterfaces
 export function officialUrl(key: OfficialInterface) {
   return base + officialInterfaces[key].path
+}
+
+/** Match documented endpoint paths with or without host, environment prefix and version. */
+export function officialInterfaceName(value: unknown) {
+  if (typeof value !== "string" || !value.trim()) return "—"
+  const path = value
+    .trim()
+    .split(/[?#]/)[0]
+    .replace(/\/+$/, "")
+    .replace(/\/v\d+(?:\.\d+)*$/, "")
+  const endpoint = Object.values(officialInterfaces).find((item) => {
+    const suffix = item.path.replace(/\/v\d+(?:\.\d+)*$/, "")
+    return path === suffix || path.endsWith("/" + suffix)
+  })
+  return endpoint?.title ?? "未识别接口"
 }

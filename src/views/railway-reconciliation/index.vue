@@ -17,9 +17,10 @@ import {
 import AccountDailyCosts from "./AccountDailyCosts.vue"
 import BalanceWaterBall from "./BalanceWaterBall.vue"
 import DayTable from "./DayTable.vue"
-import FeeMonth from "./FeeMonth.vue"
+import ApiFees from "./ApiFees.vue"
 import InvoiceDay from "./InvoiceDay.vue"
 import SettlementMonth from "./SettlementMonth.vue"
+import ServiceSettlementMonth from "./ServiceSettlementMonth.vue"
 
 const { page } = defineProps<{ page: RailwayPage }>()
 const date = ref(shanghaiDate(new Date(Date.now() - 86400000)))
@@ -174,8 +175,9 @@ function remindPayment() {
 
 <template>
   <main class="railway-page">
-    <FeeMonth v-if="page === 'daily-fees'" />
+    <ApiFees v-if="page === 'daily-fees'" />
     <SettlementMonth v-else-if="page === 'settlement'" />
+    <ServiceSettlementMonth v-else-if="page === 'service-fees'" />
     <component :is="page === 'prepayment' ? ElCard : 'div'" v-else shadow="never">
       <component :is="page === 'prepayment' ? 'div' : ElCard" shadow="never" class="railway-search">
         <el-form inline :disabled="busy" @submit.prevent="load">
@@ -207,7 +209,7 @@ function remindPayment() {
             <h3>预付款账户</h3>
             <el-button type="primary" :disabled="busy" @click="openPayment">发送报账付款提醒</el-button>
           </div>
-          <BalanceWaterBall :balance="prepayment.balance" :total-deposited-fen="prepayment.totalDepositedFen" />
+          <BalanceWaterBall :balance="prepayment.balance" :monthly-funds="prepayment.monthlyFunds" />
           <AccountDailyCosts :costs="prepayment.dailyCosts" />
         </template>
 

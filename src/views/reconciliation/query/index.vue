@@ -2,8 +2,10 @@
 import { computed, onMounted, reactive, ref } from "vue"
 import { useRoute } from "vue-router"
 import { ElMessage } from "element-plus"
+import { formatYuan } from "@/api/railway/money"
+import { settlementParties } from "@/api/railway/settlement-parties"
 import SearchForm from "@/components/SearchForm/index.vue"
-import { tableColumns, billTypeAndFeeColumns } from "./config"
+import { tableColumns, billTypeAndFeeColumns, trainFeeColumns } from "./config"
 import ViewOrderDialog from "./components/ViewOrderDialog.vue"
 import RecheckDialog from "./components/RecheckDialog.vue"
 import RemoveOrdersDialog from "./components/RemoveOrdersDialog.vue"
@@ -11,14 +13,41 @@ import PullOrdersDialog from "./components/PullOrdersDialog.vue"
 import ChangeSettlementDialog from "./components/ChangeSettlementDialog.vue"
 import { useCrossPageTableSelection } from "@/hooks/useCrossPageTableSelection"
 
+const { trainOnly = false } = defineProps<{ trainOnly?: boolean }>()
+
 defineOptions({
   name: "OrderReconciliationQuery"
 })
 
 const route = useRoute()
 
+const previousMonth = new Date()
+previousMonth.setMonth(previousMonth.getMonth() - 1, 15)
+const defaultPeriod = `${previousMonth.getFullYear()}-${String(previousMonth.getMonth() + 1).padStart(2, "0")}`
+const isBank = computed(() => trainOnly && searchForm.value.settlementParty === "邮储银行")
+const bankConfirmed = reactive<Record<string, boolean>>({})
+const bankKey = computed(() => `${searchForm.value.settlementParty}/${searchForm.value.accountPeriod}`)
+const bankRows = computed(() =>
+  allTableData.value.filter(
+    (row) => row.settlementParty === "邮储银行" && row.accountPeriod === searchForm.value.accountPeriod
+  )
+)
+const canConfirmBank = computed(
+  () =>
+    isBank.value &&
+    bankRows.value.length > 0 &&
+    !bankRows.value.some((row) => row.reconciliationStatus.includes("异常")) &&
+    !bankConfirmed[bankKey.value]
+)
+function bankAction(action: number) {
+  if (!isBank.value || !bankRows.value.length || (action === 3 && !canConfirmBank.value)) return
+  if (action === 3) bankConfirmed[bankKey.value] = true
+  ElMessage.success(["", "演示：银行订单已推送", "演示：银行对账结果已拉取", "演示：数据已确认"][action])
+}
 // 搜索表单
 const searchForm = ref({
+  settlementParty: "湖北邮政",
+  accountPeriod: defaultPeriod,
   orderNo: "",
   travelAppNo: "",
   employeeName: "",
@@ -26,11 +55,11 @@ const searchForm = ref({
   supplier: "",
   invoiceStatus: "",
   billStatus: "",
-  reconciliationStatus: "账单异常",
+  reconciliationStatus: trainOnly ? "" : "账单异常",
   dateRange: []
 })
 
-const activeOrderType = ref<"flight" | "train" | "hotel" | "taxi">("flight")
+const activeOrderType = ref<"flight" | "train" | "hotel" | "taxi">(trainOnly ? "train" : "flight")
 
 const orderTypeTextMap: Record<"flight" | "train" | "hotel" | "taxi", string> = {
   flight: "机票",
@@ -166,7 +195,7 @@ const originalTableData = [
     billAmount: 850.0,
     invoiceStatus: "待开票",
     billStatus: "已出账",
-    reconciliationStatus: "账单异常",
+    reconciliationStatus: trainOnly ? "" : "账单异常",
     paymentStatus: "未付款",
     orderTime: "2024-03-15 14:20:00"
   },
@@ -253,7 +282,7 @@ const originalTableData = [
     billAmount: 1250.0,
     invoiceStatus: "待开票",
     billStatus: "已出账",
-    reconciliationStatus: "账单异常",
+    reconciliationStatus: trainOnly ? "" : "账单异常",
     paymentStatus: "未付款",
     orderTime: "2024-03-17 16:30:00"
   },
@@ -312,7 +341,7 @@ const originalTableData = [
     billAmount: 130.0,
     invoiceStatus: "待开票",
     billStatus: "已出账",
-    reconciliationStatus: "账单异常",
+    reconciliationStatus: trainOnly ? "" : "账单异常",
     paymentStatus: "未付款",
     orderTime: "2024-03-18 09:45:00"
   },
@@ -399,7 +428,7 @@ const originalTableData = [
     billAmount: 160.0,
     invoiceStatus: "待开票",
     billStatus: "未出账",
-    reconciliationStatus: "账单异常",
+    reconciliationStatus: trainOnly ? "" : "账单异常",
     paymentStatus: "未付款",
     orderTime: "2024-03-21 16:45:00"
   },
@@ -434,23 +463,44 @@ const originalTableData = [
   }
 ]
 
-const allTableData = ref([...originalTableData])
+const feeColumns = computed(() => (trainOnly ? trainFeeColumns : billTypeAndFeeColumns))
+function demoTrainFees(index: number): Record<string, number> {
+  switch (index % 3) {
+    case 0:
+      return { ticketPriceAll: 35000 }
+    case 1:
+      return { ticketPrice: 35000, returnPrice: 33250, refundCost: 1750 }
+    default:
+      return {
+        ticketPriceAll: 40000,
+        resignReturnCost: 0,
+        resignFee: 1750,
+        returnTotal: 5000,
+        returnFact: 35000,
+        amount: 41750
+      }
+  }
+}
+function trainFeeAmount(row: any, field: string) {
+  return formatYuan((row._isDetailRow ? row.trainFeesExternal : row.trainFeesInternal)?.[field])
+}
+const trainRows = settlementParties.flatMap((party, partyIndex) =>
+  Array.from({ length: 12 }, (_, index) => ({
+    ...originalTableData.find((row) => row.productType === "火车票")!,
+    orderNo: `TRAIN-${partyIndex + 1}-${index + 1}`,
+    orderType: ["预订", "退订", "改签"][index % 3],
+    trainFeesInternal: demoTrainFees(index),
+    trainFeesExternal: { ...demoTrainFees(index), ...(index % 3 === 0 ? { ticketPriceAll: 35100 } : {}) },
+    settlementParty: party,
+    accountPeriod: defaultPeriod,
+    supplier: "12306",
+    batchNo: `BATCH-${partyIndex + 1}`,
+    orderTime: `${defaultPeriod}-${String(index + 1).padStart(2, "0")} 09:00:00`,
+    reconciliationStatus: ["账单异常", "对账完成", "对账中"][index % 3]
+  }))
+)
+const allTableData = ref(trainOnly ? trainRows : [...originalTableData])
 const tableData = ref([...originalTableData])
-
-// 展开表格数据：每条真实数据后面跟一条对比行
-const expandedTableData = computed(() => {
-  const expanded: any[] = []
-  tableData.value.forEach((row) => {
-    expanded.push({ ...row, _isDetailRow: false })
-    // 添加对比行
-    expanded.push({
-      ...row,
-      _isDetailRow: true,
-      _masterOrderNo: row.orderNo
-    })
-  })
-  return expanded
-})
 
 const tableRef = ref<any>(null)
 const rowKey = (row: any) => {
@@ -523,6 +573,15 @@ const handleSearch = () => {
   let filteredData = [...allTableData.value]
 
   filteredData = filteredData.filter((item) => item.productType === productTypeText)
+  if (trainOnly)
+    filteredData = filteredData.filter(
+      (item) =>
+        item.settlementParty === searchForm.value.settlementParty &&
+        item.accountPeriod === searchForm.value.accountPeriod
+    )
+
+  if (trainOnly && searchForm.value.orderNo)
+    filteredData = filteredData.filter((item) => item.orderNo.includes(searchForm.value.orderNo))
 
   if (status) {
     filteredData = filteredData.filter((item) => item.reconciliationStatus === status)
@@ -541,6 +600,8 @@ const handleSearch = () => {
 
 const handleReset = () => {
   searchForm.value = {
+    settlementParty: "湖北邮政",
+    accountPeriod: defaultPeriod,
     orderNo: "",
     travelAppNo: "",
     employeeName: "",
@@ -548,7 +609,7 @@ const handleReset = () => {
     supplier: "",
     invoiceStatus: "",
     billStatus: "",
-    reconciliationStatus: "账单异常",
+    reconciliationStatus: trainOnly ? "" : "账单异常",
     dateRange: []
   }
   handleSearch()
@@ -563,27 +624,19 @@ onMounted(() => {
   handleSearch()
 })
 
-// 格式化金额
-const formatAmount = (amount: number) => {
-  return `¥ ${amount.toFixed(2)}`
-}
-
-// 获取状态标签类型
-const getStatusType = (status: string) => {
-  if (status === "对账完成") return "success"
-  if (status === "对账中") return "info"
-  return "danger"
-}
-
 // 合并单元格逻辑 - 主行与对比行合并
-const spanMethod = ({ row, rowIndex, column }: any) => {
+const spanMethod = ({ rowIndex, column }: any) => {
   const isMainRow = rowIndex % 2 === 0
 
   // 根据列的标签来判断列的类型
   const columnLabel = column.label
 
   // 选择框和基本信息列：主行合并两行，对比行隐藏
-  if (columnLabel === "选择" || tableColumns.some((col: any) => col.label === columnLabel)) {
+  if (
+    column.type === "selection" ||
+    columnLabel === "选择" ||
+    tableColumns.some((col: any) => col.label === columnLabel)
+  ) {
     if (isMainRow) {
       return { rowspan: 2, colspan: 1 }
     } else {
@@ -618,22 +671,27 @@ const changeSettlementDialogRef = ref<InstanceType<typeof ChangeSettlementDialog
 
 // 操作方法
 const handleView = (row: any) => {
+  if (isBank.value) return
   viewOrderDialogRef.value?.open(row, batchOrdersData.value)
 }
 
 const handleRecheck = (row: any) => {
+  if (isBank.value) return
   recheckDialogRef.value?.open(row)
 }
 
 const handleRemoveFromBatch = (row: any) => {
+  if (isBank.value) return
   removeOrdersDialogRef.value?.open([row])
 }
 
 const handleRemoveSelected = () => {
+  if (isBank.value) return
   removeOrdersDialogRef.value?.open(selectedOrders.value)
 }
 
 const handleConfirmRemove = (orders: any[]) => {
+  if (isBank.value) return
   const keys = new Set(orders.map(getRowKey))
   allTableData.value = allTableData.value.filter((row) => !keys.has(getRowKey(row)))
   clearSelected()
@@ -642,6 +700,7 @@ const handleConfirmRemove = (orders: any[]) => {
 }
 
 const handlePullOrders = (row: any) => {
+  if (isBank.value) return
   pullOrdersDialogRef.value?.open(row)
 }
 
@@ -650,10 +709,12 @@ const handleConfirmPullOrders = () => {
 }
 
 const handleChangeSettlement = () => {
+  if (isBank.value) return
   changeSettlementDialogRef.value?.open(selectedOrders.value)
 }
 
 const handleConfirmChangeSettlement = (orders: any[], settlementParty: string) => {
+  if (isBank.value) return
   // 更新表格中对应订单的结算方
   orders.forEach((order) => {
     const found = allTableData.value.find((item) => item.orderNo === order.orderNo)
@@ -669,20 +730,61 @@ const handleConfirmChangeSettlement = (orders: any[], settlementParty: string) =
   <div class="app-container">
     <!-- 查询条件 -->
     <el-card shadow="never" class="search-wrapper">
-      <SearchForm v-model="searchForm" :form-items="searchFormItems" @search="handleSearch" @reset="handleReset" />
+      <el-form v-if="trainOnly" inline @submit.prevent="handleSearch">
+        <el-form-item label="结算方"
+          ><el-select v-model="searchForm.settlementParty" style="width: 180px" @change="handleSearch"
+            ><el-option v-for="party in settlementParties" :key="party" :label="party" :value="party" /></el-select
+        ></el-form-item>
+        <el-form-item label="账期"
+          ><el-date-picker
+            v-model="searchForm.accountPeriod"
+            type="month"
+            value-format="YYYY-MM"
+            :clearable="false"
+            @change="handleSearch"
+        /></el-form-item>
+        <el-form-item label="订单号"><el-input v-model="searchForm.orderNo" clearable /></el-form-item>
+        <el-form-item label="对账状态"
+          ><el-select v-model="searchForm.reconciliationStatus" clearable style="width: 160px"
+            ><el-option
+              v-for="option in reconciliationStatusOptions"
+              :key="option.value"
+              :label="option.label"
+              :value="option.value" /></el-select
+        ></el-form-item>
+        <el-form-item
+          ><el-button type="primary" native-type="submit">查询</el-button
+          ><el-button @click="handleReset">重置</el-button></el-form-item
+        >
+      </el-form>
+      <SearchForm
+        v-else
+        v-model="searchForm"
+        :form-items="searchFormItems"
+        @search="handleSearch"
+        @reset="handleReset"
+      />
     </el-card>
 
     <!-- 数据表格 -->
     <el-card shadow="never">
-      <el-tabs v-model="activeOrderType" class="mb-4" @tab-change="handleSearch">
+      <el-tabs v-if="!trainOnly" v-model="activeOrderType" class="mb-4" @tab-change="handleSearch">
         <el-tab-pane label="飞机" name="flight" />
         <el-tab-pane label="火车" name="train" />
         <el-tab-pane label="酒店" name="hotel" />
         <el-tab-pane label="打车" name="taxi" />
       </el-tabs>
 
-      <div class="table-toolbar">
-        <el-button type="primary" :disabled="selectedCount === 0" @click="handleChangeSettlement">修改结算方</el-button>
+      <div v-if="isBank" class="table-toolbar">
+        <el-button type="primary" :disabled="!bankRows.length" @click="bankAction(1)">推送银行订单</el-button>
+        <el-button :disabled="!bankRows.length" @click="bankAction(2)">拉取银行对账结果</el-button>
+        <el-button :disabled="!canConfirmBank" @click="bankAction(3)">数据确认</el-button>
+        <el-tag type="warning">演示数据</el-tag>
+      </div>
+      <div v-else class="table-toolbar">
+        <el-button v-if="!trainOnly" type="primary" :disabled="selectedCount === 0" @click="handleChangeSettlement"
+          >修改结算方</el-button
+        >
         <el-button type="danger" :disabled="selectedCount === 0" @click="handleRemoveSelected">移除</el-button>
         <span v-if="selectedCount > 0" class="selected-count">已选 {{ selectedCount }} 笔</span>
       </div>
@@ -698,13 +800,14 @@ const handleConfirmChangeSettlement = (orders: any[], settlementParty: string) =
         :span-method="spanMethod"
         @selection-change="handleSelectionChange"
       >
-        <el-table-column type="selection" width="45" reserve-selection fixed="left">
-          <template #default="{ row }">
-            <template v-if="!row._isDetailRow">
-              <el-checkbox :model-value="selectedOrders.some((r: any) => getRowKey(r) === getRowKey(row))" />
-            </template>
-          </template>
-        </el-table-column>
+        <el-table-column
+          v-if="!isBank"
+          type="selection"
+          width="45"
+          reserve-selection
+          fixed="left"
+          :selectable="(row: any) => !row._isDetailRow"
+        />
 
         <!-- 主行：显示基本信息 -->
         <template v-for="col in tableColumns" :key="`main-${col.prop}`">
@@ -727,13 +830,14 @@ const handleConfirmChangeSettlement = (orders: any[], settlementParty: string) =
         </template>
 
         <!-- 账单类型、预订费、退订费、服务费 -->
-        <template v-for="col in billTypeAndFeeColumns" :key="`fee-${col.prop}`">
+        <template v-for="col in feeColumns" :key="`fee-${col.prop}`">
           <el-table-column :prop="col.prop" :label="col.label" :width="col.width" :align="col.align">
             <template #default="{ row }">
               <template v-if="col.prop === 'billType'">
                 <!-- 账单类型：主行显示内部，对比行显示外部 -->
                 {{ row._isDetailRow ? row.billTypeExternal : row.billTypeInternal }}
               </template>
+              <template v-else-if="trainOnly">{{ trainFeeAmount(row, col.prop) }}</template>
               <template v-else-if="col.prop === 'bookingFee'">
                 <!-- 预订费：主行显示内部，对比行显示外部 -->
                 ¥ {{ (row._isDetailRow ? row.bookingFeeExternal : row.bookingFeeInternal || 0).toFixed(2) }}
@@ -750,9 +854,25 @@ const handleConfirmChangeSettlement = (orders: any[], settlementParty: string) =
           </el-table-column>
         </template>
 
-        <el-table-column label="操作" min-width="320" fixed="right" align="center">
+        <el-table-column v-if="!isBank" label="操作" min-width="320" fixed="right" align="center">
           <template #default="{ row }">
             <template v-if="!row._isDetailRow">
+              <el-button
+                v-if="trainOnly && !row.reconciliationStatus?.includes('异常')"
+                size="small"
+                type="primary"
+                link
+                @click="handleView(row)"
+                >查看</el-button
+              >
+              <el-button
+                v-if="trainOnly && row.reconciliationStatus?.includes('异常')"
+                size="small"
+                type="danger"
+                link
+                @click="handleRemoveFromBatch(row)"
+                >移除</el-button
+              >
               <el-button
                 v-if="row.reconciliationStatus && row.reconciliationStatus.includes('异常')"
                 size="small"

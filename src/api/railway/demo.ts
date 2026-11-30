@@ -51,7 +51,13 @@ export function demoDay(date: string) {
   )
   const result: DayData = {
     prepayment: {
-      balance: { realTimeCash: 24563000, frozenAmount: 32800, realDateTime: date + "093000" },
+      balance: {
+        realTimeCash: 24563000,
+        frozenAmount: 32800,
+        realDateTime: date + "093000",
+        firstThresholdValue: 10000000,
+        secondThresholdValue: 5000000
+      },
       totalDepositedFen: 32000000,
       orderCount: new Set(orders.map((order) => order.sequenceNo)).size,
       dailyCosts: { ticketFen: 27780, serviceFen: 2800, apiFen: 1000 },
@@ -205,16 +211,27 @@ export function demoAccountMonth(month: string): AccountMonthData {
   return {
     balance,
     totalDepositedFen,
-    dailyCosts: days.map((date) => {
+    monthlyFunds: { openingBalanceFen: 22000000, rechargedFen: 10000000 },
+    dailyCosts: days.map((date, index) => {
       const day = demoDay(date).prepayment
       return {
         ...day.dailyCosts,
         date,
         orderCount: day.orderCount,
-        bookingFen: 101800,
-        refundFen: 29520,
-        refundFeeFen: 3280,
-        changeFeeFen: 500,
+        bookingFen: 101800 + index * 12500,
+        refundFen: index === 2 ? 0 : 29520,
+        refundFeeFen: index === 2 ? 0 : 3280,
+        changeFeeFen: index === 1 ? 0 : 500,
+        resignOldTicketFen: index === 1 ? 0 : 45000,
+        ticketFen:
+          101800 + index * 12500 - (index === 2 ? 0 : 29520) + (index === 1 ? 0 : 500) - (index === 1 ? 0 : 45000),
+        ticketSaleCount: 3 + index,
+        ticketReturnCount: index === 2 ? 0 : 1,
+        ticketResignCount: index === 1 ? 0 : 1,
+        serviceFen: (3 + index) * 1200,
+        apiFen: index === 1 ? 0 : 125.5 + index * 35.25,
+        ticketStatisticsFlags: [String(index % 3)],
+        serviceStatisticsFlags: [String(index % 5)],
         accountCash: day.ledger[0]?.accountCash
       }
     }),
@@ -228,4 +245,40 @@ export function demoSettlementMonth(month: string) {
     .slice(-3)
     .reverse()
     .map((date) => ({ date, snapshot: demoDay(date).settlement }))
+}
+
+// API 调用明细 v0.2 演示数据，字段与财务文档 v0.29 §2.18 一致。
+export function demoApiFees(query: import("./api-fees").ApiFeeQuery): import("./api-fees").ApiFeePage {
+  const rows: import("./reconciliation").Row[] = []
+  const date = new Date(
+    `${query.startDate.slice(0, 4)}-${query.startDate.slice(4, 6)}-${query.startDate.slice(6)}T00:00:00Z`
+  )
+  while (date.toISOString().slice(0, 10).replace(/-/g, "") <= query.endDate) {
+    const detailDate = date.toISOString().slice(0, 10).replace(/-/g, "")
+    for (const apiClass of query.apiClass ? [query.apiClass] : ["1", "2", "3", "4"]) {
+      const requestSuccess = Number(detailDate.slice(-2)) * 10 + Number(apiClass)
+      rows.push({
+        companyNo: "DEMO",
+        apiClass,
+        apiUrl:
+          {
+            "1": "/train/order/queryMyOrder/v0.5",
+            "2": "/train/order/queryMyOrder/v0.5",
+            "3": "/train/finance/queryApiDailyDetail/v0.2",
+            "4": "/train/finance/callBackServiceFeeAccountingResult/v0.1"
+          }[apiClass] ?? "",
+        apiType: { "1": "2", "2": "3", "3": "5", "4": "6" }[apiClass] ?? "",
+        statisticsDetailDate: detailDate,
+        requestSuccess,
+        requestTotal: requestSuccess + 3
+      })
+    }
+    date.setUTCDate(date.getUTCDate() + 1)
+  }
+  return {
+    rows: rows.slice((query.page - 1) * 10, query.page * 10),
+    page: query.page,
+    pageSize: 10,
+    totalPages: Math.ceil(rows.length / 10)
+  }
 }

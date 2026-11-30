@@ -29,8 +29,7 @@ const amountColumns = [
   { key: "resignCost", label: "改签手续费" },
   { key: "ticketPriceDiff", label: "差价" },
   { key: "actualPayment", label: "实收实付" },
-  { key: "resignFee", label: "改签费" },
-  { key: "serviceFee", label: "服务费" }
+  { key: "resignFee", label: "改签费" }
 ]
 function cellAmount(row: ReviewRow, side: "official" | "local", column: string) {
   const key =
@@ -133,13 +132,13 @@ function selectPage(next: number) {
 }
 function markOrder({ date, revision, sequenceNo, marked }: SettlementMonthPage["rows"][number]) {
   return run(async () => {
-    const result = await railwayGateway.command(date, {
+    receipt.value = ""
+    await railwayGateway.command(date, {
       type: "mark-settlement-order",
       revision,
       sequenceNo,
       marked: !marked
     })
-    receipt.value = result.message
     await requestPage()
   })
 }
@@ -213,8 +212,9 @@ onMounted(() => {
         </el-descriptions-item>
       </el-descriptions>
       <div class="review-toolbar">
-        <el-tag :type="data.exceptions ? 'danger' : 'success'">自动异常 {{ data.exceptions }} 笔</el-tag>
-        <el-tag v-if="data.exceptions" type="info">已标记 {{ data.marked }} / {{ data.exceptions }} 笔</el-tag>
+        <el-tag :type="data.exceptions ? 'danger' : 'success'">
+          标记数/总数：{{ data.marked }}/{{ data.exceptions }}
+        </el-tag>
         <el-tag v-if="!data.complete" type="warning">账期尚有日账未完整</el-tag>
         <el-tag v-if="data.submittedDays" type="success">已提交 {{ data.submittedDays }} 天</el-tag>
         <el-button
@@ -271,7 +271,13 @@ onMounted(() => {
               @click="startEdit(row)"
               >修改</el-button
             >
-            <el-button v-if="row.abnormal" link type="danger" :disabled="busy || !row.markable" @click="markOrder(row)">
+            <el-button
+              v-if="row.abnormal"
+              link
+              :type="row.marked ? 'default' : 'danger'"
+              :disabled="busy || !row.markable"
+              @click="markOrder(row)"
+            >
               {{ row.marked ? "取消标记" : "标记异常" }}
             </el-button>
           </template>

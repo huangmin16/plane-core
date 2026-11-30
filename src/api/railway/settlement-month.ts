@@ -118,7 +118,7 @@ export function settlementMonthPage(days: SettlementDatedSnapshot[], query: Sett
       (!query.startDate || row.date >= query.startDate) &&
       (!query.endDate || row.date <= query.endDate)
   )
-  const pageSize = 20
+  const pageSize = 10
   return {
     month: query.month,
     kind: query.kind,

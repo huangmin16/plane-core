@@ -1,3 +1,4 @@
+import { editServiceFee } from "./service-fee-edit"
 import { monthDates, monthDays, officialDate } from "./client"
 import {
   checkMonthSubmission,
@@ -28,6 +29,10 @@ type Feedback = NonNullable<CheckSnapshot["feedback"]>
 type InvoiceSync = (filter: DayFilter) => Promise<void>
 type Platform = {
   defaultCompanyNo: string
+  monthlyFunds?: (
+    companyNo: string,
+    month: string
+  ) => Promise<{ openingBalanceFen: number; rechargedFen: number } | undefined>
   totalDepositedFen?: (companyNo: string) => Promise<number | undefined>
   supplier: ReturnType<typeof createRailwaySupplier>
   localDay(
@@ -47,6 +52,11 @@ type Platform = {
   }
   snapshots: {
     publish(page: CheckPage, filter: DayFilter, snapshot: CheckSnapshot, localRevision: string): Promise<CheckSnapshot>
+    editServiceFee?(
+      filter: DayFilter,
+      revision: string,
+      update: (snapshot: CheckSnapshot) => CheckSnapshot
+    ): Promise<void>
     editSettlementOrder?(
       filter: DayFilter,
       revision: string,
@@ -161,9 +171,10 @@ export function createRailwayService(platform: Platform) {
       return settlementMonthPage(days, query, actor?.isSuperAdmin === true)
     },
     async accountMonth(month: string) {
-      const [account, totalDepositedFen] = await Promise.all([
+      const [account, totalDepositedFen, monthlyFunds] = await Promise.all([
         supplier.accountMonth(companyNo, month),
-        platform.totalDepositedFen?.(companyNo)
+        platform.totalDepositedFen?.(companyNo),
+        platform.monthlyFunds?.(companyNo, month)
       ])
       // Reuse the order index for daily counts, with bounded concurrency.
       const dailyCosts = [...account.dailyCosts]
@@ -173,8 +184,9 @@ export function createRailwayService(platform: Platform) {
         )
         dailyCosts.splice(index, batch.length, ...batch)
       }
-      return { ...account, totalDepositedFen, dailyCosts }
+      return { ...account, totalDepositedFen, monthlyFunds, dailyCosts }
     },
+    apiFees: (query: import("./api-fees").ApiFeeQuery) => supplier.apiFees(companyNo, query),
     feeMonth: (month: string) => supplier.feeMonth(companyNo, month),
     async day(page: RailwayPage, date: string, actor?: RailwayActor): Promise<DayData[RailwayPage]> {
       const filter = { companyNo, date: officialDate(date) }
@@ -221,6 +233,11 @@ export function createRailwayService(platform: Platform) {
             sent++
           }
           return { message: `已向 12306 提交 ${sent} 天的核对异常` }
+        }
+        case "edit-service-fee": {
+          if (!snapshots.editServiceFee) throw new Error("尚未配置系统服务费修改服务")
+          await snapshots.editServiceFee(filter, command.revision, (snapshot) => editServiceFee(snapshot, command))
+          return { message: "系统服务费已修改并重新核对" }
         }
         case "edit-settlement-order": {
           if (!snapshots.editSettlementOrder) throw new Error("尚未配置系统订单金额修改服务")

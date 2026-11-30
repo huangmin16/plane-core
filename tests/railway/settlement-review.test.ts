@@ -57,6 +57,7 @@ describe("日对账订单异常", () => {
         .mockResolvedValue({ complete: true, revision: "source", rows: snapshot.local, settlementDates: [date] }),
       paymentReminder: vi.fn(),
       supplier: {
+        apiFees: vi.fn(),
         prepayment: vi.fn(),
         accountMonth: vi.fn(),
         dailyFees: vi.fn(),
@@ -130,13 +131,14 @@ describe("账期票款对账", () => {
     const second = settlementMonthPage(days, { ...query, page: 2 }, true)
     expect(first).toMatchObject({
       total: 22,
-      pageSize: 20,
+      pageSize: 10,
       exceptions: 2,
       marked: 0,
       totals: { official: 3250, local: 2840 }
     })
-    expect(first.rows).toHaveLength(20)
-    expect(second.rows).toHaveLength(2)
+    expect(first.rows).toHaveLength(10)
+    expect(second.rows).toHaveLength(10)
+    expect(settlementMonthPage(days, { ...query, page: 3 }, true).rows).toHaveLength(2)
     const refunds = settlementMonthPage(days, { ...query, kind: "refund" }, true)
     expect(refunds.total).toBe(1)
     expect(refunds.rows[0]).toMatchObject({ official: { ticketPrice: 200, returnTotal: 150, returnCost: 50 } })

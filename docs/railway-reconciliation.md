@@ -29,3 +29,15 @@
 - 发票集成实现 `Platform.invoices`。手动同步和定时同步复用同一个按企业及日期幂等的采集入口。通过 `registerRailwayInvoiceSync` 注册上海时区的每日任务，扫描截至昨日的待采集账期并记录失败。实际执行时间由部署方的任务配置提供，页面显示最近及下次执行时间。
 
 当前仓库提供管理端页面、官方适配方法、服务器业务逻辑和定时任务注册函数。实际 HTTP 路由、持久化、调度器及外部通道由承载该功能的后端接线。
+
+### API 服务费查询
+
+菜单“12306API 服务费查询”使用财务文档 v0.29 §2.18 的 `queryApiDailyDetail/v0.2`，按接口调用日期、可选接口分类分页。前端 `GET /railway-reconciliation/api-fees` 由承载后端接线到 `service.apiFees(query)`；参数 `startDate`、`endDate`（yyyyMMdd，含首尾不超过180天）、可选 `apiClass`（1–4）、`page`（从1开始）。返回 `ApiFeePage`：`rows`、`page`、`pageSize: 10`、`totalPages`。官方请求页码从0开始，每次只取一页。展示企业编号、请求接口路径、接口调用日期、接口分类、接口类型、有效请求次数、总请求次数。明细 v0.2 不返回统计日期、费用金额、抵扣次数或 apiId，不推算这些字段。演示模式按同一字段结构展示演示数据。
+
+### 火车发票查询
+
+新增 `/railway-reconciliation/train-invoices` 页面。按电子发票管理类 v0.1 §2.1–2.3 查询、开具申请及换开申请，不伪造分页和账期筛选。后端注册 `POST /railway-reconciliation/train-invoices/query` 和 `POST /railway-reconciliation/train-invoices/actions`，分别衔接 `createTrainInvoiceService(client, identity).query` / `.action`。企业和操作员身份从认证会话取得，证件号与姓名按接口约定 SM4 加密后由 identity 提供，不接受客户端冒充身份。正式接口应实施鉴权及申请幂等。申请成功只代表提交，文档要求1小时后查询开具／换开结果。页面单次申请一张，低于文档20张上限；换开原因按文档传空串。金额与税率保留原值，文档未标注金额单位，不自行换算。文件流由承载后端规范为 Base64；返回 PDF/OFD 文件流后可下载，示例数据不伪造发票文件。
+
+火车发票查询列表现使用 `GET /railway-reconciliation/train-invoices`，搜索参数仅为 `sequenceNo`（订单号）、`issuerName`（开票人）、`subcompanyName`（子公司名称）、`travelEndDate`（yyyy-MM-dd，按天）。后端须从本地订单/开票/子公司索引筛选并返回 `TrainInvoiceListRow[]`，关联官方发票查询结果。`purchaserName`、`subcompanyNo`、`subcompanyName`、`issuerName`、`travelEndTime` 为关联信息，不宣称由 §2.3 查询接口直接返回。每行同时携带 `fileType`、`voucherType` 供文件下载及换开使用。此列表路由须由承载服务实现；演示模式提供12条可筛选记录。
+
+账户水球的分母现为“本月可用总额（月初余额＋本月充值）”，由 `AccountMonthData.monthlyFunds` 的 `openingBalanceFen` 与 `rechargedFen` 相加得到。后端通过 `Platform.monthlyFunds(companyNo, month)` 提供所选月份的月初余额及当月充值合计（分）；缺失时展示空值，不沿用累计充值金额。演示数据已提供此结构。

@@ -1,3 +1,5 @@
+import { validateApiFeeQuery, type ApiFeeQuery, type ApiFeePage } from "./api-fees"
+import { editServiceFee, type ServiceFeeEdit } from "./service-fee-edit"
 import { monthDates, officialDate } from "./client"
 import {
   checkMonthSubmission,
@@ -13,6 +15,7 @@ import { feedbackPayload, invoiceDifferences, shanghaiDate } from "./reconciliat
 import type { AccountMonthData, DayData, FeeMonthData, InvoiceFields, RailwayPage } from "./reconciliation"
 
 export type RailwayCommand =
+  | ({ type: "edit-service-fee" } & ServiceFeeEdit)
   | { type: "payment-reminder"; amountFen: number; note: string }
   | { type: "feedback"; page: "settlement" | "service-fees"; revision: string; result: "1" | "2" }
   | { type: "submit-settlement-month"; month: string; revision: string }
@@ -55,6 +58,20 @@ export async function querySettlementMonth(query: SettlementMonthQuery): Promise
   const { data } = await request<{ data: SettlementMonthPage }>({
     baseURL: railwayApiBase,
     url: "/railway-reconciliation/settlement",
+    method: "get",
+    params: query,
+    timeout: 60000
+  })
+  return data
+}
+
+export async function queryApiFees(query: ApiFeeQuery): Promise<ApiFeePage> {
+  validateApiFeeQuery(query)
+  if (railwayDemo) return (await import("./demo")).demoApiFees(query)
+  const { request } = await import("@/utils/service")
+  const { data } = await request<{ data: ApiFeePage }>({
+    baseURL: railwayApiBase,
+    url: "/railway-reconciliation/api-fees",
     method: "get",
     params: query,
     timeout: 60000
@@ -114,6 +131,13 @@ const demo: RailwayGateway = {
         const pending = checkMonthSubmission(demoSettlementMonth(command.month), command.revision, true)
         for (const { snapshot } of pending) snapshot.feedback = { result: "1", message: "演示异常回执已生成" }
         return { message: `已生成 ${pending.length} 天的演示异常回执` }
+      }
+      case "edit-service-fee": {
+        day["service-fees"] = {
+          ...editServiceFee(day["service-fees"], command),
+          revision: day["service-fees"].revision + "-edit"
+        }
+        return { message: "系统服务费已修改并重新核对" }
       }
       case "edit-settlement-order": {
         day.settlement = {

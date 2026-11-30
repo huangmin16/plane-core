@@ -1,18 +1,47 @@
 <script lang="ts" setup>
-import { ref, reactive, onMounted } from "vue"
+import { computed, ref, reactive, onMounted } from "vue"
 import { ElMessage, ElMessageBox } from "element-plus"
+import { settlementParties } from "@/api/railway/settlement-parties"
 import SearchForm from "@/components/SearchForm/index.vue"
 import { tableColumns } from "./config"
 import ViewInvoiceDialog from "./components/ViewInvoiceDialog.vue"
 import RecheckDialog from "./components/RecheckDialog.vue"
 import EditDialog from "./components/EditDialog.vue"
 
+const { trainOnly = false } = defineProps<{ trainOnly?: boolean }>()
+
 defineOptions({
   name: "OrderInvoiceManagement"
 })
 
+const current = new Date()
+current.setMonth(current.getMonth() - 1, 15)
+const defaultPeriod = `${current.getFullYear()}-${String(current.getMonth() + 1).padStart(2, "0")}`
+const isBank = computed(() => trainOnly && searchForm.value.settlementParty === "邮储银行")
+const bankConfirmed = reactive<Record<string, boolean>>({})
+const bankKey = computed(() => `${searchForm.value.settlementParty}/${searchForm.value.period}`)
+const bankPeriodRows = computed(() =>
+  trainDemoRows.filter((row) => row.instName === "邮储银行" && row.accStatDate === searchForm.value.period)
+)
+const canConfirmBank = computed(
+  () =>
+    isBank.value &&
+    bankPeriodRows.value.length > 0 &&
+    !bankPeriodRows.value.some((row) => ["对账异常", "账单异常"].includes(row.reconciliationStatus)) &&
+    !bankConfirmed[bankKey.value]
+)
+function bankAction(step: number) {
+  if (!isBank.value || !searchForm.value.period || !bankPeriodRows.value.length) return
+  if (step === 3) {
+    if (!canConfirmBank.value) return
+    bankConfirmed[bankKey.value] = true
+  }
+  ElMessage.success(["", "演示：银行订单已推送", "演示：银行对账结果已拉取", "演示：数据已确认"][step])
+}
 // 表单搜索条件
 const searchForm = ref({
+  settlementParty: "湖北邮政",
+  period: defaultPeriod,
   orderNo: "",
   subOrderNo: "",
   travelAppNo: "",
@@ -20,7 +49,7 @@ const searchForm = ref({
   invoiceNo: "",
   supplier: "",
   invoiceDate: "",
-  reconciliationStatus: "账单异常"
+  reconciliationStatus: trainOnly ? "" : "账单异常"
 })
 
 // 供应商选项
@@ -37,7 +66,7 @@ const statusOptions = [
   { label: "对账异常", value: "对账异常" }
 ]
 
-const activeOrderType = ref<"flight" | "train" | "hotel" | "taxi">("flight")
+const activeOrderType = ref<"flight" | "train" | "hotel" | "taxi">(trainOnly ? "train" : "flight")
 
 const orderTypeTextMap: Record<"flight" | "train" | "hotel" | "taxi", string> = {
   flight: "机票",
@@ -69,7 +98,7 @@ const originalTableData = [
     instName: "邮政总部",
     orderAmount: 850.0,
     invoiceAmount: 500.0,
-    reconciliationStatus: "账单异常",
+    reconciliationStatus: trainOnly ? "" : "账单异常",
     invoiceDate: "2026-03-05",
     orderCreateTime: "2026-03-01 09:12:34",
     outOrderId: "SPORDER20260301001",
@@ -212,7 +241,7 @@ const originalTableData = [
     instName: "湖北邮政",
     orderAmount: 32.5,
     invoiceAmount: 32.5,
-    reconciliationStatus: "账单异常",
+    reconciliationStatus: trainOnly ? "" : "账单异常",
     invoiceDate: "2026-03-11",
     orderCreateTime: "2026-03-11 09:15:20",
     outOrderId: "SPORDER20260311001",
@@ -260,6 +289,54 @@ const originalTableData = [
   }
 ]
 
+const trainDemoRows = settlementParties.flatMap((party, partyIndex) =>
+  Array.from({ length: 12 }, (_, index) => {
+    const id = `${partyIndex + 1}${String(index + 1).padStart(3, "0")}`
+    const amount = 128 + index * 35
+    const invoiceNo = `DEMO-INV-${id}`
+    return {
+      orderNo: `TRAIN-${id}`,
+      subOrderNo: `TRAIN-${id}-1`,
+      travelAppNo: `TA-${id}`,
+      travelId: `TA-${id}`,
+      batchNo: `BATCH-${id}`,
+      employee: ["张三", "李四", "王五"][index % 3],
+      orderType: "火车票",
+      instName: party,
+      orderAmount: amount,
+      invoiceAmount: index % 3 === 0 ? amount - 10 : amount,
+      reconciliationStatus: ["对账异常", "对账完成", "对账中"][index % 3],
+      invoiceDate: `${defaultPeriod}-${String(index + 1).padStart(2, "0")}`,
+      orderCreateTime: `${defaultPeriod}-01 09:00:00`,
+      outOrderId: `12306-${id}`,
+      supplier: "12306",
+      channelName: "12306",
+      taxpayername: party,
+      taxpayerId: `DEMO-TAX-${partyIndex + 1}`,
+      checkStatus: ["对账异常", "对账完成", "对账中"][index % 3],
+      accStatDate: defaultPeriod,
+      invoices: [
+        {
+          invoiceNo,
+          buyerName: party,
+          buyerTaxNo: `DEMO-TAX-${partyIndex + 1}`,
+          invoiceType: "铁路电子客票",
+          invoiceCode: "",
+          billingDate: `${defaultPeriod}-01 10:00:00`,
+          invoiceAmount: index % 3 === 0 ? amount - 10 : amount
+        }
+      ]
+    }
+  })
+)
+const visibleRows = computed(() =>
+  trainOnly
+    ? tableData.value.slice(
+        (paginationData.currentPage - 1) * paginationData.pageSize,
+        paginationData.currentPage * paginationData.pageSize
+      )
+    : tableData.value
+)
 const tableData = ref([...originalTableData])
 
 // Pagination
@@ -284,15 +361,37 @@ const handleSearch = () => {
   // 根据状态过滤表格数据
   const status = searchForm.value.reconciliationStatus
   const orderTypeText = orderTypeTextMap[activeOrderType.value]
-  let filteredData = originalTableData.filter((item) => item.orderType === orderTypeText)
+  let filteredData = (trainOnly ? trainDemoRows : originalTableData).filter((item) => item.orderType === orderTypeText)
+  if (trainOnly) {
+    filteredData = filteredData.filter(
+      (item) =>
+        item.instName === searchForm.value.settlementParty && item.invoiceDate.startsWith(searchForm.value.period)
+    )
+    if (searchForm.value.orderNo)
+      filteredData = filteredData.filter((item) => item.orderNo.includes(searchForm.value.orderNo))
+    if (searchForm.value.employeeName)
+      filteredData = filteredData.filter((item) => item.employee.includes(searchForm.value.employeeName))
+    if (searchForm.value.invoiceNo)
+      filteredData = filteredData.filter((item) =>
+        item.invoices.some((invoice) => invoice.invoiceNo.includes(searchForm.value.invoiceNo))
+      )
+    if (searchForm.value.travelAppNo)
+      filteredData = filteredData.filter((item) => item.travelAppNo.includes(searchForm.value.travelAppNo))
+    if (searchForm.value.invoiceDate)
+      filteredData = filteredData.filter((item) => item.invoiceDate === searchForm.value.invoiceDate)
+  }
 
   if (status) filteredData = filteredData.filter((item) => item.reconciliationStatus === status)
 
   tableData.value = filteredData
+  paginationData.total = filteredData.length
+  paginationData.currentPage = 1
 }
 
 const handleReset = () => {
   searchForm.value = {
+    settlementParty: "湖北邮政",
+    period: defaultPeriod,
     orderNo: "",
     subOrderNo: "",
     travelAppNo: "",
@@ -300,7 +399,7 @@ const handleReset = () => {
     invoiceNo: "",
     supplier: "",
     invoiceDate: "",
-    reconciliationStatus: "账单异常"
+    reconciliationStatus: trainOnly ? "" : "账单异常"
   }
   handleSearch()
 }
@@ -343,18 +442,20 @@ const recheckDialogRef = ref<InstanceType<typeof RecheckDialog> | null>(null)
 const editDialogRef = ref<InstanceType<typeof EditDialog> | null>(null)
 
 const handleView = (row: any) => {
+  if (isBank.value) return
   viewInvoiceDialogRef.value?.open(row)
 }
 
-const handleRecheck = (row: any) => {
-  recheckDialogRef.value?.open(row)
-}
+const canChangeRow = (row: any) =>
+  !isBank.value && (!trainOnly || ["对账异常", "账单异常"].includes(row.reconciliationStatus))
 
 const handleEdit = (row: any) => {
+  if (!canChangeRow(row)) return
   editDialogRef.value?.open(row)
 }
 
 const handleRemove = (row: any) => {
+  if (!canChangeRow(row)) return
   ElMessageBox.confirm(`确定要删除订单【${row.orderNo}】吗？`, "确认删除", {
     confirmButtonText: "确定",
     cancelButtonText: "取消",
@@ -375,19 +476,63 @@ const handleRemove = (row: any) => {
   <div class="app-container">
     <!-- 搜索表单 -->
     <el-card shadow="never" class="search-wrapper">
-      <SearchForm v-model="searchForm" :form-items="searchFormItems" @search="handleSearch" @reset="handleReset" />
+      <el-form v-if="trainOnly" inline @submit.prevent="handleSearch">
+        <el-form-item label="结算方"
+          ><el-select v-model="searchForm.settlementParty" style="width: 180px" @change="handleSearch"
+            ><el-option v-for="party in settlementParties" :key="party" :label="party" :value="party" /></el-select
+        ></el-form-item>
+        <el-form-item label="账期"
+          ><el-date-picker
+            v-model="searchForm.period"
+            type="month"
+            value-format="YYYY-MM"
+            format="YYYY-MM"
+            :clearable="false"
+            @change="handleSearch"
+        /></el-form-item>
+        <el-form-item label="订单号"><el-input v-model="searchForm.orderNo" clearable /></el-form-item>
+        <el-form-item label="员工姓名"><el-input v-model="searchForm.employeeName" clearable /></el-form-item>
+        <el-form-item label="发票号"><el-input v-model="searchForm.invoiceNo" clearable /></el-form-item>
+        <el-form-item label="对账状态"
+          ><el-select v-model="searchForm.reconciliationStatus" clearable style="width: 160px"
+            ><el-option
+              v-for="option in statusOptions"
+              :key="option.value"
+              :label="option.label"
+              :value="option.value" /></el-select
+        ></el-form-item>
+        <el-form-item
+          ><el-button type="primary" native-type="submit">查询</el-button
+          ><el-button @click="handleReset">重置</el-button></el-form-item
+        >
+      </el-form>
+      <SearchForm
+        v-else
+        v-model="searchForm"
+        :form-items="searchFormItems"
+        @search="handleSearch"
+        @reset="handleReset"
+      />
     </el-card>
 
     <!-- 数据表格 -->
     <el-card shadow="never">
-      <el-tabs v-model="activeOrderType" class="mb-4" @tab-change="handleSearch">
+      <el-tabs v-if="!trainOnly" v-model="activeOrderType" class="mb-4" @tab-change="handleSearch">
         <el-tab-pane label="飞机" name="flight" />
         <el-tab-pane label="火车" name="train" />
         <el-tab-pane label="酒店" name="hotel" />
         <el-tab-pane label="打车" name="taxi" />
       </el-tabs>
 
-      <el-table :data="tableData" border stripe style="width: 100%">
+      <div v-if="trainOnly" class="table-toolbar">
+        <template v-if="isBank">
+          <el-button type="primary" :disabled="!bankPeriodRows.length" @click="bankAction(1)">推送银行订单</el-button>
+          <el-button :disabled="!bankPeriodRows.length" @click="bankAction(2)">拉取银行对账结果</el-button>
+          <el-button :disabled="!canConfirmBank" @click="bankAction(3)">数据确认</el-button>
+        </template>
+        <el-tag type="warning">演示数据</el-tag>
+      </div>
+      <el-table :data="visibleRows" border stripe style="width: 100%">
         <template v-for="col in tableColumns" :key="col.prop">
           <el-table-column
             v-if="col.slot"
@@ -415,11 +560,15 @@ const handleRemove = (row: any) => {
             :align="col.align"
           />
         </template>
-        <el-table-column label="操作" width="200" fixed="right" align="center">
+        <el-table-column v-if="!isBank" label="操作" width="200" fixed="right" align="center">
           <template #default="{ row }">
             <el-button size="small" type="primary" link @click="handleView(row)">查看</el-button>
-            <el-button size="small" type="warning" link @click="handleEdit(row)">修改</el-button>
-            <el-button size="small" type="danger" link @click="handleRemove(row)">移除</el-button>
+            <el-button v-if="canChangeRow(row)" size="small" type="warning" link @click="handleEdit(row)"
+              >修改</el-button
+            >
+            <el-button v-if="canChangeRow(row)" size="small" type="danger" link @click="handleRemove(row)"
+              >移除</el-button
+            >
           </template>
         </el-table-column>
       </el-table>

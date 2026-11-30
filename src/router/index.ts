@@ -185,13 +185,26 @@ export const constantRoutes: RouteRecordRaw[] = [
     redirect: "/railway-reconciliation/prepayment",
     name: "RailwayReconciliation",
     meta: { title: "12306 对账管理", elIcon: "Tickets" },
-    children: (Object.keys(railwayPages) as RailwayPage[]).map((page) => ({
-      path: page,
-      name: "Railway-" + page,
-      component: () => import("@/views/railway-reconciliation/index.vue"),
-      props: { page },
-      meta: { title: railwayPages[page].title }
-    }))
+    children: [
+      ...(Object.keys(railwayPages) as RailwayPage[]).map((page) => ({
+        path: page,
+        name: "Railway-" + page,
+        component:
+          page === "invoices"
+            ? () => import("@/views/railway-reconciliation/TrainInvoiceCheck.vue")
+            : page === "orders"
+              ? () => import("@/views/railway-reconciliation/TrainOrderCheck.vue")
+              : () => import("@/views/railway-reconciliation/index.vue"),
+        props: { page },
+        meta: { title: railwayPages[page].title }
+      })),
+      {
+        path: "train-invoices",
+        name: "RailwayTrainInvoiceQuery",
+        component: () => import("@/views/railway-reconciliation/TrainInvoiceQuery.vue"),
+        meta: { title: "火车发票查询" }
+      }
+    ]
   },
   {
     path: "/invoice",

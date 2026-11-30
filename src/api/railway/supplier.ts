@@ -1,3 +1,5 @@
+import { validateApiFeeQuery, type ApiFeeQuery, type ApiFeePage } from "./api-fees"
+import type { OfficialPage } from "./client"
 import { readFen } from "./money"
 import { createOfficialClient, dateRange, monthDates, monthDays, officialDate, syncTicketDay } from "./client"
 import {
@@ -178,12 +180,40 @@ export function createRailwaySupplier(client: ReturnType<typeof createOfficialCl
     const onDate = (result: PromiseSettledResult<Record<string, unknown>[]>, date: string) =>
       result.status === "fulfilled" ? result.value.filter((row) => row.statisticsDate === date) : undefined
     return {
-      balance: fieldsOf(balance, ["realTimeCash", "frozenAmount", "realDateTime"]),
+      balance: fieldsOf(balance, [
+        "realTimeCash",
+        "frozenAmount",
+        "realDateTime",
+        "firstThresholdValue",
+        "secondThresholdValue"
+      ]),
       dailyCosts: days.map((date) => {
         const ticketRows = onDate(tickets, date)
         return {
           date,
+          ticketStatisticsFlags: [
+            ...new Set(
+              (ticketRows ?? []).flatMap((row) =>
+                typeof row.statisticsFlag === "string" || typeof row.statisticsFlag === "number"
+                  ? [String(row.statisticsFlag)]
+                  : []
+              )
+            )
+          ],
+          serviceStatisticsFlags: [
+            ...new Set(
+              (onDate(service, date) ?? []).flatMap((row) =>
+                typeof row.statisticsFlag === "string" || typeof row.statisticsFlag === "number"
+                  ? [String(row.statisticsFlag)]
+                  : []
+              )
+            )
+          ],
           bookingFen: sumAmounts(ticketRows, "ticketPriceSaleTotal"),
+          resignOldTicketFen: sumAmounts(ticketRows, "resignOldTicketPriceTotal"),
+          ticketSaleCount: sumAmounts(ticketRows, "ticketSaleSum"),
+          ticketReturnCount: sumAmounts(ticketRows, "ticketReturnSum"),
+          ticketResignCount: sumAmounts(ticketRows, "ticketResignSum"),
           refundFen: sumAmounts(ticketRows, "ticketPriceReturnTotal"),
           refundFeeFen: sumAmounts(ticketRows, "returnCostTotal"),
           changeFeeFen: sumAmounts(ticketRows, "resignCostTotal"),
@@ -207,6 +237,41 @@ export function createRailwaySupplier(client: ReturnType<typeof createOfficialCl
   }
 
   return {
+    async apiFees(companyNo: string, query: ApiFeeQuery): Promise<ApiFeePage> {
+      validateApiFeeQuery(query)
+      const page = await client.request<OfficialPage<Record<string, unknown>>>("apiDetail", {
+        ...dateRange(companyNo, query.startDate, query.endDate),
+        pageNum: String(query.page - 1),
+        pageSize: "10",
+        ...(query.apiClass ? { apiClass: query.apiClass } : {})
+      })
+      const totalPages = Number(page?.totalPage)
+      if (
+        !page ||
+        !Array.isArray(page.content) ||
+        Number(page.pageNum) !== query.page - 1 ||
+        !Number.isSafeInteger(totalPages) ||
+        totalPages < 0 ||
+        (totalPages === 0 && page.content.length)
+      )
+        throw new Error("API 服务费分页响应异常")
+      return {
+        rows: page.content.map((row) =>
+          fieldsOf(row, [
+            "companyNo",
+            "apiUrl",
+            "statisticsDetailDate",
+            "apiClass",
+            "apiType",
+            "requestSuccess",
+            "requestTotal"
+          ])
+        ),
+        page: query.page,
+        pageSize: 10,
+        totalPages
+      }
+    },
     async prepayment({ companyNo, date }: DayFilter): Promise<DayData["prepayment"]> {
       const {
         balance,

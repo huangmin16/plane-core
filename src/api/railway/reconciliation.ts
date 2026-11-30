@@ -1,10 +1,10 @@
 export const railwayPages = {
   prepayment: { title: "账户总览", date: "日期" },
-  settlement: { title: "12306 对账", date: "账期" },
-  "daily-fees": { title: "票款与调用费用", date: "账期" },
-  invoices: { title: "12306 服务费发票", date: "发票业务日期" },
-  orders: { title: "12306 订单核对", date: "订单日期" },
-  "service-fees": { title: "12306 服务费核对", date: "订单日期" }
+  settlement: { title: "12306票款对账", date: "账期" },
+  "service-fees": { title: "12306服务费对账", date: "账期" },
+  "daily-fees": { title: "12306API 服务费查询", date: "调用日期" },
+  invoices: { title: "火车发票核对", date: "发票业务日期" },
+  orders: { title: "火车订单核对", date: "订单日期" }
 } as const
 
 export type RailwayPage = keyof typeof railwayPages
@@ -47,11 +47,18 @@ export type FeeMonthData = {
 export type DailyAccountCosts = { ticketFen?: number; serviceFen?: number; apiFen?: number }
 
 export type AccountMonthData = {
+  monthlyFunds?: { openingBalanceFen: number; rechargedFen: number }
   balance: Row
   totalDepositedFen?: number
   dailyCosts: (DailyAccountCosts & {
     date: string
+    ticketStatisticsFlags?: string[]
+    serviceStatisticsFlags?: string[]
     orderCount?: number
+    resignOldTicketFen?: number
+    ticketSaleCount?: number
+    ticketReturnCount?: number
+    ticketResignCount?: number
     bookingFen?: number
     refundFen?: number
     refundFeeFen?: number
