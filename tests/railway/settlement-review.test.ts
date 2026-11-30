@@ -57,6 +57,7 @@ describe("日对账订单异常", () => {
         .mockResolvedValue({ complete: true, revision: "source", rows: snapshot.local, settlementDates: [date] }),
       paymentReminder: vi.fn(),
       supplier: {
+        ticketTotals: vi.fn(),
         apiFees: vi.fn(),
         prepayment: vi.fn(),
         accountMonth: vi.fn(),

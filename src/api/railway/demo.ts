@@ -85,9 +85,12 @@ export function demoDay(date: string) {
       complete: true,
       official: tickets,
       canSubmitExceptions: true,
-      local: hasDifference
-        ? [{ ...tickets[0], fields: { ...tickets[0].fields, ticketPrice: 55000 } }, tickets[2]]
-        : tickets
+      local:
+        Number(date.slice(-2)) % 7 === 3
+          ? []
+          : hasDifference
+            ? [{ ...tickets[0], fields: { ...tickets[0].fields, ticketPrice: 55000 } }, tickets[2]]
+            : tickets
     },
     "daily-fees": {
       service: fees,
@@ -242,9 +245,35 @@ export function demoAccountMonth(month: string): AccountMonthData {
 export function demoSettlementMonth(month: string) {
   const yesterday = shanghaiDate(new Date(Date.now() - 86400000))
   return monthDays(month, yesterday)
-    .slice(-3)
     .reverse()
-    .map((date) => ({ date, snapshot: demoDay(date).settlement }))
+    .map((date) => {
+      const snapshot = demoDay(date).settlement
+      if (snapshot.official.length === 3) {
+        const day = Number(date.slice(-2))
+        const prices = [12850, 17450, 25500, 31400, 44300, 55300, 66200]
+        const additions: TicketLine[] = Array.from({ length: 8 + (day % 17) }, (_, index) => ({
+          sequenceNo: `DEMO-${date}-${index + 10}`,
+          ticketNo: `T-${date}-${index + 10}`,
+          kind: "sale",
+          fields: {
+            trainCode: ["G102", "G870", "D3286", "G482"][index % 4],
+            ticketPrice: prices[(day + index) % prices.length],
+            serviceFee: 1200
+          }
+        }))
+        // The replacement ticket is included in sale totals; the old ticket is reversed by the change record.
+        additions.push({
+          sequenceNo: `DEMO-${date}-3`,
+          ticketNo: `T-${date}-3-R`,
+          kind: "sale",
+          fields: { trainCode: "G18", ticketPrice: 47000, serviceFee: 1200 }
+        })
+        snapshot.official = [...snapshot.official, ...additions]
+        if (snapshot.local.length)
+          snapshot.local = [...snapshot.local, ...additions.map((line) => ({ ...line, fields: { ...line.fields } }))]
+      }
+      return { date, snapshot }
+    })
 }
 
 // API 调用明细 v0.2 演示数据，字段与财务文档 v0.29 §2.18 一致。

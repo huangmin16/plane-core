@@ -446,8 +446,7 @@ const handleView = (row: any) => {
   viewInvoiceDialogRef.value?.open(row)
 }
 
-const canChangeRow = (row: any) =>
-  !isBank.value && (!trainOnly || ["对账异常", "账单异常"].includes(row.reconciliationStatus))
+const canChangeRow = (row: any) => !isBank.value && ["对账异常", "账单异常"].includes(row.reconciliationStatus)
 
 const handleEdit = (row: any) => {
   if (!canChangeRow(row)) return
@@ -560,14 +559,16 @@ const handleRemove = (row: any) => {
             :align="col.align"
           />
         </template>
-        <el-table-column v-if="!isBank" label="操作" width="200" fixed="right" align="center">
+        <el-table-column v-if="!isBank" label="操作" width="130" fixed="right" align="center">
           <template #default="{ row }">
-            <el-button size="small" type="primary" link @click="handleView(row)">查看</el-button>
+            <el-button v-if="!canChangeRow(row)" size="small" type="primary" link @click="handleView(row)"
+              >查看</el-button
+            >
             <el-button v-if="canChangeRow(row)" size="small" type="warning" link @click="handleEdit(row)"
               >修改</el-button
             >
             <el-button v-if="canChangeRow(row)" size="small" type="danger" link @click="handleRemove(row)"
-              >移除</el-button
+              >删除</el-button
             >
           </template>
         </el-table-column>

@@ -41,3 +41,7 @@
 火车发票查询列表现使用 `GET /railway-reconciliation/train-invoices`，搜索参数仅为 `sequenceNo`（订单号）、`issuerName`（开票人）、`subcompanyName`（子公司名称）、`travelEndDate`（yyyy-MM-dd，按天）。后端须从本地订单/开票/子公司索引筛选并返回 `TrainInvoiceListRow[]`，关联官方发票查询结果。`purchaserName`、`subcompanyNo`、`subcompanyName`、`issuerName`、`travelEndTime` 为关联信息，不宣称由 §2.3 查询接口直接返回。每行同时携带 `fileType`、`voucherType` 供文件下载及换开使用。此列表路由须由承载服务实现；演示模式提供12条可筛选记录。
 
 账户水球的分母现为“本月可用总额（月初余额＋本月充值）”，由 `AccountMonthData.monthlyFunds` 的 `openingBalanceFen` 与 `rechargedFen` 相加得到。后端通过 `Platform.monthlyFunds(companyNo, month)` 提供所选月份的月初余额及当月充值合计（分）；缺失时展示空值，不沿用累计充值金额。演示数据已提供此结构。
+
+### 票款汇总对账
+
+票款页默认进入汇总对账，原订单核对位于明细对账页签。新增 GET `/railway-reconciliation/ticket-summary?month=yyyyMM` 由承载后端接线到 `service.ticketSummary(month)`。官方金额与票数来自票款总额查询接口，本地方通过 `Platform.localTicketSummary` 提供按结账日期汇总的同名字段及完整标记。双方逐项核对所有金额和票数，不使用净额相等代替完整核对。缺记录、字段缺失、重复日记录或本地尚未完整，均显示待对账，月总额留空。查看明细带入账期及返回记录的订单日期范围；明细按订单日期而汇总按结账日期，两者口径不同，不按结账日期直接过滤订单日期。

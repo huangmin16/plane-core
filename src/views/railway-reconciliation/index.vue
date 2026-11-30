@@ -19,7 +19,7 @@ import BalanceWaterBall from "./BalanceWaterBall.vue"
 import DayTable from "./DayTable.vue"
 import ApiFees from "./ApiFees.vue"
 import InvoiceDay from "./InvoiceDay.vue"
-import SettlementMonth from "./SettlementMonth.vue"
+import TicketSummary from "./TicketSummary.vue"
 import ServiceSettlementMonth from "./ServiceSettlementMonth.vue"
 
 const { page } = defineProps<{ page: RailwayPage }>()
@@ -176,7 +176,7 @@ function remindPayment() {
 <template>
   <main class="railway-page">
     <ApiFees v-if="page === 'daily-fees'" />
-    <SettlementMonth v-else-if="page === 'settlement'" />
+    <TicketSummary v-else-if="page === 'settlement'" />
     <ServiceSettlementMonth v-else-if="page === 'service-fees'" />
     <component :is="page === 'prepayment' ? ElCard : 'div'" v-else shadow="never">
       <component :is="page === 'prepayment' ? 'div' : ElCard" shadow="never" class="railway-search">

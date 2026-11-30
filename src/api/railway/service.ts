@@ -1,3 +1,4 @@
+import { summaryFields, type SummaryDay } from "./ticket-summary"
 import { editServiceFee } from "./service-fee-edit"
 import { monthDates, monthDays, officialDate } from "./client"
 import {
@@ -29,6 +30,10 @@ type Feedback = NonNullable<CheckSnapshot["feedback"]>
 type InvoiceSync = (filter: DayFilter) => Promise<void>
 type Platform = {
   defaultCompanyNo: string
+  localTicketSummary?: (
+    companyNo: string,
+    month: string
+  ) => Promise<{ date: string; values: import("./reconciliation").Row; complete: boolean }[]>
   monthlyFunds?: (
     companyNo: string,
     month: string
@@ -165,6 +170,38 @@ export function createRailwayService(platform: Platform) {
   }
 
   return {
+    async ticketSummary(month: string): Promise<SummaryDay[]> {
+      monthDates(month)
+      const [official, local] = await Promise.all([
+        supplier.ticketTotals(companyNo, month),
+        platform.localTicketSummary?.(companyNo, month)
+      ])
+      return monthDays(month, shanghaiDate(new Date(Date.now() - 86400000))).map((date) => {
+        const records = official.filter((row) => row.statisticsDate === date)
+        const stored = local?.filter((row) => row.date === date)
+        const values =
+          records.length === 1
+            ? Object.fromEntries(
+                Object.keys(summaryFields).flatMap((key) =>
+                  typeof records[0][key] === "string" || typeof records[0][key] === "number"
+                    ? [[key, records[0][key] as string | number]]
+                    : []
+                )
+              )
+            : undefined
+        return {
+          date,
+          official: values,
+          local: stored?.length === 1 ? stored[0].values : undefined,
+          complete: records.length === 1 && stored?.length === 1 && stored[0].complete,
+          orderDates: [
+            ...new Set(
+              records.map((row) => String(row.statisticsDetailDate ?? "")).filter((date) => /^\d{8}$/.test(date))
+            )
+          ]
+        }
+      })
+    },
     async settlementMonth(query: SettlementMonthQuery, actor?: RailwayActor) {
       validateSettlementMonth(query)
       const days = await loadSettlementMonth(query.month, query.refresh === true)

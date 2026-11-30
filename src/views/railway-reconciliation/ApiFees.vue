@@ -10,8 +10,8 @@ const previous = shanghaiDate(new Date(Date.UTC(Number(today.slice(0, 4)), Numbe
   0,
   6
 )
-const initial = monthDates(previous)
-const range = ref<[string, string]>([initial.startDate, initial.endDate])
+const month = ref(previous)
+const range = ref<[string, string]>()
 const apiClass = ref("")
 const active = shallowRef<Omit<ApiFeeQuery, "page">>()
 const result = shallowRef<ApiFeePage>()
@@ -29,11 +29,16 @@ const columns = {
 async function load(page = 1, search = false) {
   if (busy.value) return
   if (search) {
-    if (!range.value?.[0] || !range.value?.[1]) {
-      error.value = "请选择调用日期范围"
+    try {
+      const period = monthDates(month.value)
+      const startDate = range.value?.[0] ?? period.startDate
+      const endDate = range.value?.[1] ?? period.endDate
+      if (startDate < period.startDate || endDate > period.endDate) throw new Error("调用日期须在所选账期内")
+      active.value = { startDate, endDate, apiClass: apiClass.value || undefined }
+    } catch (cause) {
+      error.value = cause instanceof Error ? cause.message : "请选择有效账期"
       return
     }
-    active.value = { startDate: range.value[0], endDate: range.value[1], apiClass: apiClass.value || undefined }
     result.value = undefined
   }
   if (!active.value) return
@@ -54,6 +59,16 @@ onMounted(() => {
 <template>
   <el-card shadow="never" class="search-card">
     <el-form :disabled="busy" @submit.prevent="load(1, true)">
+      <el-form-item label="账期">
+        <el-date-picker
+          v-model="month"
+          type="month"
+          format="YYYY-MM"
+          value-format="YYYYMM"
+          :clearable="false"
+          style="width: 180px"
+        />
+      </el-form-item>
       <el-form-item label="调用日期"
         ><el-date-picker
           v-model="range"

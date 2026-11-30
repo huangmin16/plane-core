@@ -237,6 +237,10 @@ export function createRailwaySupplier(client: ReturnType<typeof createOfficialCl
   }
 
   return {
+    ticketTotals: (companyNo: string, month: string) => {
+      const { startDate, endDate } = monthDates(month)
+      return client.queryTicketTotals(companyNo, startDate, endDate)
+    },
     async apiFees(companyNo: string, query: ApiFeeQuery): Promise<ApiFeePage> {
       validateApiFeeQuery(query)
       const page = await client.request<OfficialPage<Record<string, unknown>>>("apiDetail", {

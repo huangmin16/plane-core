@@ -1,17 +1,18 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, shallowRef } from "vue"
+import { computed, onMounted, ref, shallowRef, watch } from "vue"
 import { ElMessageBox } from "element-plus"
 import { querySettlementMonth, railwayDemo, railwayGateway } from "@/api/railway/gateway"
 import { formatYuan } from "@/api/railway/money"
 import { shanghaiDate } from "@/api/railway/reconciliation"
 import { settlementAmounts, type SettlementMonthPage, type SettlementMonthQuery } from "@/api/railway/settlement-month"
 
+const props = defineProps<{ initialMonth?: string; initialRange?: [string, string] }>()
 const today = shanghaiDate()
 const previousMonth = new Date(Date.UTC(Number(today.slice(0, 4)), Number(today.slice(4, 6)) - 2, 15))
-const month = ref(shanghaiDate(previousMonth).slice(0, 6))
+const month = ref(props.initialMonth ?? shanghaiDate(previousMonth).slice(0, 6))
 const page = ref(1)
 const status = ref<SettlementMonthQuery["status"]>("failed")
-const orderRange = ref<[string, string]>()
+const orderRange = ref<[string, string] | undefined>(props.initialRange)
 const data = shallowRef<SettlementMonthPage>()
 const busy = ref(false)
 const error = ref("")
@@ -166,6 +167,14 @@ function submitExceptions() {
     }
   })
 }
+watch(
+  () => [props.initialMonth, props.initialRange] as const,
+  () => {
+    month.value = props.initialMonth ?? month.value
+    orderRange.value = props.initialRange
+    void search()
+  }
+)
 onMounted(() => {
   if (railwayDemo) void search()
 })
