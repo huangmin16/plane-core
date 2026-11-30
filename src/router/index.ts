@@ -1,6 +1,7 @@
 import { type RouteRecordRaw, createRouter } from "vue-router"
 import { history, flatMultiLevelRoutes } from "./helper"
 import routeSettings from "@/config/route"
+import { railwayPages, type RailwayPage } from "@/api/railway/reconciliation"
 
 const Layouts = () => import("@/layouts/index.vue")
 
@@ -9,6 +10,27 @@ const Layouts = () => import("@/layouts/index.vue")
  * 除了 redirect/403/404/login 等隐藏页面，其他页面建议设置 Name 属性
  */
 export const constantRoutes: RouteRecordRaw[] = [
+  {
+    path: "/site-management",
+    component: Layouts,
+    redirect: "/site-management/train-stations",
+    name: "SiteManagement",
+    meta: { title: "站点管理", elIcon: "Location" },
+    children: [
+      {
+        path: "train-stations",
+        component: () => import("@/views/site-management/index.vue"),
+        name: "TrainStationManagement",
+        meta: { title: "火车站点管理" }
+      },
+      {
+        path: "cities",
+        component: () => import("@/views/site-management/index.vue"),
+        name: "CityDataManagement",
+        meta: { title: "城市数据管理" }
+      }
+    ]
+  },
   {
     path: "/redirect",
     component: Layouts,
@@ -156,6 +178,20 @@ export const constantRoutes: RouteRecordRaw[] = [
         }
       }
     ]
+  },
+  {
+    path: "/railway-reconciliation",
+    component: Layouts,
+    redirect: "/railway-reconciliation/prepayment",
+    name: "RailwayReconciliation",
+    meta: { title: "12306 对账管理", elIcon: "Tickets" },
+    children: (Object.keys(railwayPages) as RailwayPage[]).map((page) => ({
+      path: page,
+      name: "Railway-" + page,
+      component: () => import("@/views/railway-reconciliation/index.vue"),
+      props: { page },
+      meta: { title: railwayPages[page].title }
+    }))
   },
   {
     path: "/invoice",

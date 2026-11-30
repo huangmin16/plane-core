@@ -115,8 +115,5 @@
   "optionalDependencies": {
     "@esbuild/linux-x64": "0.28.1",
     "@rollup/rollup-linux-x64-gnu": "4.62.2"
-  },
-  "overrides": {
-    "esbuild": "0.25.0"
   }
 }

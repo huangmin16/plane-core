@@ -1,0 +1,2 @@
+# Offline boundary maintenance only; the Vue component has no Python dependency.
+shapely>=2.0,<3
