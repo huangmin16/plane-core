@@ -56,6 +56,36 @@ export function monthDays(month: string, through?: string) {
   return through ? days.filter((day) => day <= through) : days
 }
 
+export function settlementQuarters(today: string) {
+  const year = today.slice(0, 4)
+  const currentQuarter = Math.ceil(Number(today.slice(4, 6)) / 3)
+  return Array.from({ length: currentQuarter }, (_, index) => {
+    const months = Array.from({ length: 3 }, (_, offset) => year + String(index * 3 + offset + 1).padStart(2, "0"))
+    return {
+      value: index + 1,
+      label: `${year} 年第 ${index + 1} 季度`,
+      months,
+      startDate: monthDates(months[0]).startDate,
+      endDate: monthDates(months[2]).endDate
+    }
+  })
+}
+
+export function quarterCallDates(
+  period: { startDate: string; endDate: string },
+  yesterday: string,
+  range?: [string, string]
+) {
+  const latestDate = period.endDate < yesterday ? period.endDate : yesterday
+  if (latestDate < period.startDate) throw new Error("所选账期暂无已结束的调用日期")
+
+  const [startDate, endDate] = range ?? [period.startDate, latestDate]
+  if (startDate < period.startDate || endDate > latestDate) {
+    throw new Error("调用日期须在所选账期内，最晚可查询昨日")
+  }
+  return { startDate, endDate }
+}
+
 export function dateRange(companyNo: string, startDate: string, endDate: string) {
   if (!companyNo.trim()) throw new Error("企业编号必填")
   officialDate(startDate)

@@ -62,8 +62,8 @@ const open = (row: any) => {
   orderInfo.value = row
   orderType.value = getOrderType(row.orderType)
 
-  orderBuyerName.value = row.instName || ""
-  orderBuyerTaxNo.value = row.buyerTaxNo || "91110000XXXXXXXXXX"
+  orderBuyerName.value = row.taxpayername || row.instName || ""
+  orderBuyerTaxNo.value = row.taxpayerId || row.buyerTaxNo || "91110000XXXXXXXXXX"
 
   orderTableData.value = [
     { ...row, orderCategory: "订" },

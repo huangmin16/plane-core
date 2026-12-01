@@ -12,23 +12,34 @@ export const summaryFields = {
   ticketReturnSum: "退票数",
   ticketResignSum: "改签票数"
 }
-export type SummaryDay = { date: string; official?: Row; local?: Row; complete: boolean; orderDates?: string[] }
+export type SummaryDay = {
+  date: string
+  official?: Row
+  group?: Row
+  bank?: Row
+  complete: boolean
+  orderDates?: string[]
+}
 export function compareSummary(day: SummaryDay) {
-  const differences = Object.keys(summaryFields).filter(
-    (key) => readFen(day.official?.[key]) !== readFen(day.local?.[key])
-  )
-  const complete =
-    day.complete &&
-    Object.keys(summaryFields).every(
-      (key) => readFen(day.official?.[key]) !== undefined && readFen(day.local?.[key]) !== undefined
-    )
+  const differences: string[] = []
+  let complete = day.complete
+  for (const key of Object.keys(summaryFields)) {
+    const official = readFen(day.official?.[key])
+    const group = readFen(day.group?.[key])
+    const bank = readFen(day.bank?.[key])
+    if (official === undefined || group === undefined || bank === undefined || !Number.isSafeInteger(group + bank)) {
+      complete = false
+    } else if (official !== group + bank) {
+      differences.push(key)
+    }
+  }
   return { ...day, differences, status: !complete ? "待对账" : differences.length ? "核对异常" : "核对正常" }
 }
 export async function queryTicketSummary(month: string): Promise<SummaryDay[]> {
   monthDates(month)
   const { railwayDemo } = await import("./gateway")
   if (railwayDemo) {
-    const { demoSettlementMonth } = await import("./demo")
+    const { demoSettlementMonth, demoSettlementOwner } = await import("./demo")
     const aggregate = (lines: import("./reconciliation").TicketLine[]): Row => {
       const sum = (kind: string, field: string) =>
         lines.filter((line) => line.kind === kind).reduce((total, line) => total + Number(line.fields[field] ?? 0), 0)
@@ -48,13 +59,17 @@ export async function queryTicketSummary(month: string): Promise<SummaryDay[]> {
         ticketResignSum: lines.filter((line) => line.kind === "resign").length
       }
     }
-    return demoSettlementMonth(month).map(({ date, snapshot }) => ({
-      date,
-      official: aggregate(snapshot.official),
-      local: aggregate(snapshot.local),
-      complete: snapshot.complete,
-      orderDates: [date]
-    }))
+    return demoSettlementMonth(month).map(({ date, snapshot }) => {
+      const isBank = (line: import("./reconciliation").TicketLine) => demoSettlementOwner(line.sequenceNo) === "bank"
+      return {
+        date,
+        official: aggregate(snapshot.official),
+        group: aggregate(snapshot.local.filter((line) => !isBank(line))),
+        bank: aggregate(snapshot.local.filter(isBank)),
+        complete: snapshot.complete,
+        orderDates: [date]
+      }
+    })
   }
   const { request } = await import("@/utils/service")
   const { data } = await request<{ data: SummaryDay[] }>({

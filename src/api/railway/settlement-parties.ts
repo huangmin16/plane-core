@@ -33,3 +33,5 @@ export const settlementParties = [
 ]
   .map((name) => name + "邮政")
   .concat("邮储银行")
+
+export const postalSettlementParties = settlementParties.filter((party) => party !== "邮储银行")

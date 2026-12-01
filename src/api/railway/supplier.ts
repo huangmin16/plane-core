@@ -1,6 +1,7 @@
-import { validateApiFeeQuery, type ApiFeeQuery, type ApiFeePage } from "./api-fees"
-import type { OfficialPage } from "./client"
+import { apiFeePage, validateApiFeeQuery, type ApiFeeQuery, type ApiFeePage } from "./api-fees"
+import type { LocalApiUsage, TrafficFeeQuery } from "./traffic-fees"
 import { readFen } from "./money"
+import { serviceFeeSummaryColumns, serviceFeeTicketColumns } from "./service-fee-review"
 import { createOfficialClient, dateRange, monthDates, monthDays, officialDate, syncTicketDay } from "./client"
 import {
   feedbackPayload,
@@ -129,18 +130,21 @@ export function createRailwaySupplier(client: ReturnType<typeof createOfficialCl
       serviceType: "03",
       serviceTypeDetail: "1"
     })
-    return rows.map((row) =>
-      ticketLine(
-        row,
-        fieldsOf(row, ["serviceFee", "statisticsFlag", "trainCode", "statisticsDetailDate", "statisticsDate"])
-      )
-    )
+    return rows.map((row) => {
+      const fields = fieldsOf(row, [
+        ...Object.keys(serviceFeeTicketColumns).filter((key) => key !== "hasEncryptedPassenger"),
+        "serviceFee",
+        "statisticsDetailDate"
+      ])
+      if (typeof row.allEncStr === "string" && row.allEncStr.trim()) fields.hasEncryptedPassenger = "1"
+      return ticketLine(row, fields)
+    })
   }
 
-  function serviceDayTotals(companyNo: string, startDate: string, endDate: string) {
+  function serviceDayTotals(companyNo: string, startDate: string, endDate: string, queryType: "1" | "2" = "2") {
     return client.collectPages<Record<string, unknown>>("serviceDay", {
       ...dateRange(companyNo, startDate, endDate),
-      queryType: "2",
+      queryType,
       serviceType: "03",
       serviceTypeDetail: "1"
     })
@@ -237,44 +241,43 @@ export function createRailwaySupplier(client: ReturnType<typeof createOfficialCl
   }
 
   return {
+    async serviceFeeSummary(companyNo: string, month: string) {
+      const { startDate, endDate } = monthDates(month)
+      const rows = await serviceDayTotals(companyNo, startDate, endDate, "1")
+      return rows.map((row) =>
+        fieldsOf(row, [
+          ...Object.keys(serviceFeeSummaryColumns),
+          "statisticsDetailDate",
+          "serviceFeeTotal",
+          "serviceNumTotal"
+        ])
+      )
+    },
+    async trafficFeeSource(companyNo: string, query: TrafficFeeQuery) {
+      const params = { ...dateRange(companyNo, query.startDate, query.endDate), pageSize: "500" }
+      const [details, dailyFees] = await Promise.all([
+        client.collectPages<Row>("apiDetail", params),
+        client.collectPages<Row>("apiDay", params)
+      ])
+      return { details, dailyFees }
+    },
     ticketTotals: (companyNo: string, month: string) => {
       const { startDate, endDate } = monthDates(month)
       return client.queryTicketTotals(companyNo, startDate, endDate)
     },
-    async apiFees(companyNo: string, query: ApiFeeQuery): Promise<ApiFeePage> {
+    async apiFees(companyNo: string, query: ApiFeeQuery, localUsage?: LocalApiUsage[]): Promise<ApiFeePage> {
       validateApiFeeQuery(query)
-      const page = await client.request<OfficialPage<Record<string, unknown>>>("apiDetail", {
+      const params = {
         ...dateRange(companyNo, query.startDate, query.endDate),
-        pageNum: String(query.page - 1),
-        pageSize: "10",
+        pageSize: "500",
         ...(query.apiClass ? { apiClass: query.apiClass } : {})
-      })
-      const totalPages = Number(page?.totalPage)
-      if (
-        !page ||
-        !Array.isArray(page.content) ||
-        Number(page.pageNum) !== query.page - 1 ||
-        !Number.isSafeInteger(totalPages) ||
-        totalPages < 0 ||
-        (totalPages === 0 && page.content.length)
-      )
-        throw new Error("API 服务费分页响应异常")
-      return {
-        rows: page.content.map((row) =>
-          fieldsOf(row, [
-            "companyNo",
-            "apiUrl",
-            "statisticsDetailDate",
-            "apiClass",
-            "apiType",
-            "requestSuccess",
-            "requestTotal"
-          ])
-        ),
-        page: query.page,
-        pageSize: 10,
-        totalPages
       }
+      const [dailyFees, details] = await Promise.all([
+        client.collectPages<Row>("apiDay", params),
+        client.collectPages<Row>("apiDetail", params).catch(() => undefined)
+      ])
+      const rows = dailyFees.map((row) => fieldsOf(row, ["companyNo", "serviceFee", ...apiDailyFields]))
+      return apiFeePage(rows, query.page, details, localUsage)
     },
     async prepayment({ companyNo, date }: DayFilter): Promise<DayData["prepayment"]> {
       const {

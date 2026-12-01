@@ -10,12 +10,14 @@ import {
   type SettlementMonthPage,
   type SettlementMonthQuery
 } from "./settlement-month"
-import { markSettlementOrder, verifySettlementSubmission } from "./settlement-review"
+import { groupSettlement, markSettlementOrder, verifySettlementSubmission } from "./settlement-review"
 import { feedbackPayload, invoiceDifferences, shanghaiDate } from "./reconciliation"
 import type { AccountMonthData, DayData, FeeMonthData, InvoiceFields, RailwayPage } from "./reconciliation"
+import { validateTrafficFeeQuery, type TrafficFeeEdit, type TrafficFeeQuery, type TrafficFeeRow } from "./traffic-fees"
 
 export type RailwayCommand =
   | ({ type: "edit-service-fee" } & ServiceFeeEdit)
+  | ({ type: "edit-traffic-fee" } & Omit<TrafficFeeEdit, "date">)
   | { type: "payment-reminder"; amountFen: number; note: string }
   | { type: "feedback"; page: "settlement" | "service-fees"; revision: string; result: "1" | "2" }
   | { type: "submit-settlement-month"; month: string; revision: string }
@@ -93,6 +95,20 @@ export async function queryFeeMonth(month: string): Promise<FeeMonthData> {
   return data
 }
 
+export async function queryTrafficFees(query: TrafficFeeQuery): Promise<TrafficFeeRow[]> {
+  validateTrafficFeeQuery(query)
+  if (railwayDemo) return (await import("./demo")).demoTrafficFees(query)
+  const { request } = await import("@/utils/service")
+  const { data } = await request<{ data: TrafficFeeRow[] }>({
+    baseURL: railwayApiBase,
+    url: "/railway-reconciliation/traffic-fees",
+    method: "get",
+    params: query,
+    timeout: 60000
+  })
+  return data
+}
+
 const live: RailwayGateway = {
   async day(page, date) {
     const { request } = await import("@/utils/service")
@@ -127,9 +143,12 @@ const demo: RailwayGateway = {
     const { demoDay, demoSettlementMonth } = await import("./demo")
     const day = demoDay(date)
     switch (command.type) {
+      case "edit-traffic-fee":
+        return (await import("./demo")).demoEditTrafficFee({ ...command, date })
       case "submit-settlement-month": {
         const pending = checkMonthSubmission(demoSettlementMonth(command.month), command.revision, true)
-        for (const { snapshot } of pending) snapshot.feedback = { result: "1", message: "演示异常回执已生成" }
+        for (const { date } of pending)
+          demoDay(date).settlement.feedback = { result: "1", message: "演示异常回执已生成" }
         return { message: `已生成 ${pending.length} 天的演示异常回执` }
       }
       case "edit-service-fee": {
@@ -158,12 +177,18 @@ const demo: RailwayGateway = {
       }
       case "feedback": {
         const snapshot = day[command.page]
+        const scope = groupSettlement(snapshot)
         if (command.revision !== snapshot.revision) throw new Error("日账已更新，请重新核对")
         if (command.page === "settlement")
-          verifySettlementSubmission(snapshot, date, command.result, snapshot.canSubmitExceptions === true)
-        if (feedbackPayload(command.page, { companyNo: "DEMO", date }, snapshot).statisticsFlag !== command.result)
+          verifySettlementSubmission(scope, date, command.result, snapshot.canSubmitExceptions === true)
+        if (feedbackPayload(command.page, { companyNo: "DEMO", date }, scope).statisticsFlag !== command.result)
           throw new Error("核对结果已变化，请重新获取")
         snapshot.feedback ??= { result: command.result, message: "演示核对回执已生成" }
+        if (command.page === "service-fees")
+          snapshot.official = snapshot.official.map((line) => ({
+            ...line,
+            fields: { ...line.fields, statisticsFlag: snapshot.feedback!.result }
+          }))
         return { message: snapshot.feedback.message }
       }
       case "payment-reminder":

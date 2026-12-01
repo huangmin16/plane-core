@@ -1,19 +1,32 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, shallowRef, watch } from "vue"
-import { ElMessageBox } from "element-plus"
 import { querySettlementMonth, railwayDemo, railwayGateway } from "@/api/railway/gateway"
 import { formatYuan } from "@/api/railway/money"
 import { shanghaiDate } from "@/api/railway/reconciliation"
-import { settlementAmounts, type SettlementMonthPage, type SettlementMonthQuery } from "@/api/railway/settlement-month"
+import {
+  settlementAmounts,
+  settlementOwnerLabels,
+  type SettlementMonthPage,
+  type SettlementMonthQuery
+} from "@/api/railway/settlement-month"
 
-const props = defineProps<{ initialMonth?: string; initialRange?: [string, string] }>()
+const props = defineProps<{
+  initialMonth?: string
+  initialRange?: [string, string]
+  initialOwner?: SettlementMonthQuery["owner"]
+  initialStatus?: SettlementMonthQuery["status"]
+  fromSummary?: boolean
+}>()
+const emit = defineEmits<{ reviewUpdate: [result: SettlementMonthPage] }>()
 const today = shanghaiDate()
 const previousMonth = new Date(Date.UTC(Number(today.slice(0, 4)), Number(today.slice(4, 6)) - 2, 15))
 const month = ref(props.initialMonth ?? shanghaiDate(previousMonth).slice(0, 6))
 const page = ref(1)
-const status = ref<SettlementMonthQuery["status"]>("failed")
-const orderRange = ref<[string, string] | undefined>(props.initialRange)
+const status = ref<SettlementMonthQuery["status"]>(props.fromSummary ? props.initialStatus : "failed")
+const owner = ref(props.initialOwner)
+const orderRange = computed(() => (month.value === props.initialMonth ? props.initialRange : undefined))
 const data = shallowRef<SettlementMonthPage>()
+const showActions = computed(() => owner.value !== "bank" && data.value?.rows.some((row) => row.owner !== "bank"))
 const busy = ref(false)
 const error = ref("")
 const receipt = ref("")
@@ -58,6 +71,7 @@ function fillAmount() {
   amountFen.value = value === undefined ? undefined : Number(value)
 }
 function startEdit(row: ReviewRow) {
+  if (row.owner !== "group") return
   edit.value = row
   ticketNo.value = row.localTickets[0]?.ticketNo ?? ""
   field.value = Object.keys(settlementAmounts[row.kind])[0]
@@ -66,7 +80,7 @@ function startEdit(row: ReviewRow) {
 function saveEdit() {
   const row = edit.value
   const amount = amountFen.value
-  if (!row || amount === undefined || !Number.isSafeInteger(amount)) return
+  if (row?.owner !== "group" || amount === undefined || !Number.isSafeInteger(amount)) return
   return run(async () => {
     const result = await railwayGateway.command(row.date, {
       type: "edit-settlement-order",
@@ -92,15 +106,18 @@ function amountSummary(row: ReviewRow, side: "local" | "official") {
 }
 
 async function requestPage(refresh = false) {
-  data.value = await querySettlementMonth({
+  const result = await querySettlementMonth({
     month: month.value,
     kind: "all",
     page: page.value,
     refresh,
     status: status.value || undefined,
+    owner: owner.value || undefined,
     startDate: orderRange.value?.[0],
     endDate: orderRange.value?.[1]
   })
+  data.value = result
+  emit("reviewUpdate", result)
 }
 
 async function run(work: () => Promise<void>) {
@@ -131,7 +148,8 @@ function selectPage(next: number) {
   page.value = next
   return run(() => requestPage())
 }
-function markOrder({ date, revision, sequenceNo, marked }: SettlementMonthPage["rows"][number]) {
+function markOrder({ date, revision, sequenceNo, marked, owner }: ReviewRow) {
+  if (owner !== "group") return
   return run(async () => {
     receipt.value = ""
     await railwayGateway.command(date, {
@@ -143,61 +161,34 @@ function markOrder({ date, revision, sequenceNo, marked }: SettlementMonthPage["
     await requestPage()
   })
 }
-function submitExceptions() {
-  return run(async () => {
-    const current = data.value
-    if (!current) return
-    const confirmed = await ElMessageBox.confirm(
-      "确认将这个账期内已标记的异常按订单日逐批提交给 12306？",
-      "提交账期核对异常"
-    ).then(
-      () => true,
-      () => false
-    )
-    if (!confirmed) return
-    try {
-      const result = await railwayGateway.command(month.value + "01", {
-        type: "submit-settlement-month",
-        month: month.value,
-        revision: current.revision
-      })
-      receipt.value = result.message
-    } finally {
-      await requestPage().catch(() => undefined)
-    }
-  })
-}
 watch(
-  () => [props.initialMonth, props.initialRange] as const,
+  () => [props.initialMonth, props.initialRange, props.initialOwner, props.initialStatus, props.fromSummary] as const,
   () => {
     month.value = props.initialMonth ?? month.value
-    orderRange.value = props.initialRange
+    owner.value = props.initialOwner
+    status.value = props.fromSummary ? props.initialStatus : "failed"
     void search()
   }
 )
 onMounted(() => {
-  if (railwayDemo) void search()
+  if (props.fromSummary) void run(() => requestPage().catch(() => requestPage(true)))
+  else if (railwayDemo) void search()
 })
 </script>
 
 <template>
   <el-card shadow="never" class="railway-search">
     <el-form inline :disabled="busy" @submit.prevent="search">
-      <el-form-item label="对账状态">
-        <el-select v-model="status" placeholder="全部" clearable style="width: 140px" @change="clear">
-          <el-option label="对账失败" value="failed" />
-          <el-option label="核对正常" value="normal" />
+      <el-form-item label="归属方">
+        <el-select v-model="owner" clearable placeholder="全部" style="width: 120px" @change="clear">
+          <el-option v-for="(label, value) in settlementOwnerLabels" :key="value" :label="label" :value="value" />
         </el-select>
       </el-form-item>
-      <el-form-item label="订单时间">
-        <el-date-picker
-          v-model="orderRange"
-          type="daterange"
-          value-format="YYYYMMDD"
-          start-placeholder="开始日期"
-          end-placeholder="结束日期"
-          @change="clear"
-        />
+      <el-form-item label="对账状态">
+        <el-select v-model="status" placeholder="全部" clearable style="width: 140px" @change="clear">
+          <el-option label="核对异常" value="failed" />
+          <el-option label="核对正常" value="normal" />
+        </el-select>
       </el-form-item>
       <el-form-item label="账期">
         <el-date-picker v-model="month" type="month" format="YYYY-MM" value-format="YYYYMM" @change="clear" />
@@ -220,24 +211,20 @@ onMounted(() => {
           {{ formatYuan(data.totals.official - data.totals.local) }}
         </el-descriptions-item>
       </el-descriptions>
-      <div class="review-toolbar">
-        <el-tag :type="data.exceptions ? 'danger' : 'success'">
-          标记数/总数：{{ data.marked }}/{{ data.exceptions }}
-        </el-tag>
-        <el-tag v-if="!data.complete" type="warning">账期尚有日账未完整</el-tag>
-        <el-tag v-if="data.submittedDays" type="success">已提交 {{ data.submittedDays }} 天</el-tag>
-        <el-button
-          v-if="data.canSubmitExceptions && data.pendingDays"
-          type="danger"
-          :disabled="busy || !data.complete || data.marked !== data.exceptions"
-          @click="submitExceptions"
-        >
-          提交账期核对异常
-        </el-button>
-      </div>
       <el-table :data="data.rows" stripe empty-text="该账期暂无此类票款">
         <el-table-column prop="date" label="订单日期" width="105" />
+        <el-table-column label="核对状态" width="120">
+          <template #default="{ row }">
+            <el-tag v-if="row.abnormal" type="danger">核对异常</el-tag>
+            <el-tag v-else type="success">核对正常</el-tag>
+          </template>
+        </el-table-column>
         <el-table-column prop="sequenceNo" label="订单号" min-width="180" />
+        <el-table-column label="归属方" width="90">
+          <template #default="{ row }">{{
+            row.owner ? settlementOwnerLabels[(row as ReviewRow).owner!] : "待归属"
+          }}</template>
+        </el-table-column>
         <el-table-column label="交易类型" width="90">
           <template #default="{ row }">{{ typeLabels[(row as ReviewRow).kind] }}</template>
         </el-table-column>
@@ -263,17 +250,17 @@ onMounted(() => {
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="核对状态" min-width="145">
+        <el-table-column v-if="showActions" label="操作" width="145" fixed="right">
           <template #default="{ row }">
-            <el-tag v-if="row.abnormal" type="danger"> 核对异常 </el-tag>
-            <el-tag v-else type="success">核对正常</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" width="145" fixed="right">
-          <template #default="{ row }">
-            <el-button v-if="!row.abnormal" link type="primary" @click="viewing = row">查看</el-button>
             <el-button
-              v-if="row.abnormal"
+              v-if="row.owner !== 'bank' && (row.owner !== 'group' || !row.abnormal)"
+              link
+              type="primary"
+              @click="viewing = row"
+              >查看</el-button
+            >
+            <el-button
+              v-if="row.owner === 'group' && row.abnormal"
               link
               type="primary"
               :disabled="busy || !row.localTickets.length"
@@ -281,7 +268,7 @@ onMounted(() => {
               >修改</el-button
             >
             <el-button
-              v-if="row.abnormal"
+              v-if="row.owner === 'group' && row.abnormal"
               link
               :type="row.marked ? 'default' : 'danger'"
               :disabled="busy || !row.markable"
@@ -306,6 +293,9 @@ onMounted(() => {
   <el-dialog :model-value="Boolean(viewing)" title="查看对账记录" @close="viewing = undefined">
     <el-descriptions v-if="viewing" :column="1" border>
       <el-descriptions-item label="订单号">{{ viewing.sequenceNo }}</el-descriptions-item>
+      <el-descriptions-item label="归属方">{{
+        viewing.owner ? settlementOwnerLabels[viewing.owner] : "待归属"
+      }}</el-descriptions-item>
       <el-descriptions-item label="交易类型">{{ typeLabels[viewing.kind] }}</el-descriptions-item>
       <el-descriptions-item label="12306 记录">{{ amountSummary(viewing, "official") }}</el-descriptions-item>
       <el-descriptions-item label="系统记录">{{ amountSummary(viewing, "local") }}</el-descriptions-item>
@@ -340,13 +330,6 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.review-toolbar {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 12px;
-  margin: 16px 0;
-}
 .notice {
   margin-bottom: 16px;
 }

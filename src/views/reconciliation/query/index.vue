@@ -854,7 +854,14 @@ const handleConfirmChangeSettlement = (orders: any[], settlementParty: string) =
           </el-table-column>
         </template>
 
-        <el-table-column v-if="!isBank" label="操作" min-width="320" fixed="right" align="center">
+        <el-table-column
+          v-if="!isBank"
+          label="操作"
+          :width="trainOnly ? 152 : undefined"
+          :min-width="trainOnly ? undefined : 320"
+          fixed="right"
+          align="center"
+        >
           <template #default="{ row }">
             <template v-if="!row._isDetailRow">
               <el-button

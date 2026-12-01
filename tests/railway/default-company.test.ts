@@ -59,7 +59,9 @@ describe("默认企业", () => {
       totalDepositedFen: vi.fn().mockResolvedValue(32000000),
       supplier: {
         ticketTotals: vi.fn(),
+        serviceFeeSummary: vi.fn(),
         apiFees: vi.fn(),
+        trafficFeeSource: vi.fn(),
         prepayment,
         accountMonth: vi.fn(),
         settlement: vi.fn(),

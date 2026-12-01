@@ -1,4 +1,34 @@
-import { compareSnapshot, shanghaiDate, type CheckSnapshot, type TicketLine } from "./reconciliation"
+import {
+  compareSnapshot,
+  shanghaiDate,
+  type CheckSnapshot,
+  type SettlementOwner,
+  type TicketLine
+} from "./reconciliation"
+
+export function settlementOwner(
+  snapshot: Pick<CheckSnapshot, "settlementOwners">,
+  sequenceNo: string
+): SettlementOwner | undefined {
+  if (!snapshot.settlementOwners || !Object.prototype.hasOwnProperty.call(snapshot.settlementOwners, sequenceNo)) return
+  const owner = snapshot.settlementOwners[sequenceNo]
+  if (owner === "group" || owner === "bank") return owner
+}
+
+export function hasCompleteSettlementOwners(snapshot: CheckSnapshot) {
+  const hasOwner = (line: TicketLine) => settlementOwner(snapshot, line.sequenceNo) !== undefined
+  return snapshot.official.every(hasOwner) && snapshot.local.every(hasOwner)
+}
+
+export function groupSettlement(snapshot: CheckSnapshot): CheckSnapshot {
+  const isGroup = (line: TicketLine) => settlementOwner(snapshot, line.sequenceNo) === "group"
+  return {
+    ...snapshot,
+    complete: snapshot.complete && hasCompleteSettlementOwners(snapshot),
+    official: snapshot.official.filter(isGroup),
+    local: snapshot.local.filter(isGroup)
+  }
+}
 
 function ticketNet(line: TicketLine) {
   switch (line.kind) {
@@ -45,6 +75,7 @@ export function markSettlementOrder(snapshot: CheckSnapshot, revision: string, s
   if (!snapshot.complete || snapshot.feedback) throw new Error("当前日账无法标记异常")
   if (!settlementReview(snapshot).exceptions.some((order) => order.sequenceNo === sequenceNo))
     throw new Error("此订单没有自动识别的差异")
+  if (settlementOwner(snapshot, sequenceNo) !== "group") throw new Error("仅集团订单可标记异常")
   const ids = new Set(snapshot.markedOrderIds)
   if (marked) ids.add(sequenceNo)
   else ids.delete(sequenceNo)

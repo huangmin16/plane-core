@@ -1,7 +1,7 @@
 import { type RouteRecordRaw, createRouter } from "vue-router"
 import { history, flatMultiLevelRoutes } from "./helper"
 import routeSettings from "@/config/route"
-import { railwayPages, type RailwayPage } from "@/api/railway/reconciliation"
+import { railwayPages } from "@/api/railway/reconciliation"
 
 const Layouts = () => import("@/layouts/index.vue")
 
@@ -186,18 +186,19 @@ export const constantRoutes: RouteRecordRaw[] = [
     name: "RailwayReconciliation",
     meta: { title: "12306 对账管理", elIcon: "Tickets" },
     children: [
-      ...(Object.keys(railwayPages) as RailwayPage[]).map((page) => ({
+      ...(["prepayment", "settlement", "service-fees", "daily-fees"] as const).map((page) => ({
         path: page,
         name: "Railway-" + page,
-        component:
-          page === "invoices"
-            ? () => import("@/views/railway-reconciliation/TrainInvoiceCheck.vue")
-            : page === "orders"
-              ? () => import("@/views/railway-reconciliation/TrainOrderCheck.vue")
-              : () => import("@/views/railway-reconciliation/index.vue"),
+        component: () => import("@/views/railway-reconciliation/index.vue"),
         props: { page },
         meta: { title: railwayPages[page].title }
       })),
+      {
+        path: "traffic-fees",
+        name: "RailwayTrafficFees",
+        component: () => import("@/views/railway-reconciliation/TrafficFees.vue"),
+        meta: { title: "火车流量费核对" }
+      },
       {
         path: "train-invoices",
         name: "RailwayTrainInvoiceQuery",

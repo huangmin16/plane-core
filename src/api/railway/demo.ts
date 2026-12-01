@@ -1,7 +1,28 @@
 import { monthDates, monthDays } from "./client"
-import { shanghaiDate, type AccountMonthData, type DayData, type FeeMonthData, type TicketLine } from "./reconciliation"
+import { apiFeePage } from "./api-fees"
+import {
+  shanghaiDate,
+  type AccountMonthData,
+  type DayData,
+  type FeeMonthData,
+  type SettlementOwner,
+  type TicketLine
+} from "./reconciliation"
+import { postalSettlementParties } from "./settlement-parties"
+import {
+  applyTrafficFeeEdit,
+  summarizeTrafficFees,
+  validateTrafficFeeEdit,
+  type LocalApiUsage,
+  type TrafficFeeEdit,
+  type TrafficFeeQuery
+} from "./traffic-fees"
 
 const days = new Map<string, DayData>()
+
+export function demoSettlementOwner(sequenceNo: string): SettlementOwner {
+  return Number(sequenceNo.slice(sequenceNo.lastIndexOf("-") + 1)) % 3 === 0 ? "bank" : "group"
+}
 
 export function demoDay(date: string) {
   const existing = days.get(date)
@@ -41,13 +62,33 @@ export function demoDay(date: string) {
       departureDate: date
     }
   }))
-  const fees = tickets.map((line) => ({ ...line, fields: { serviceFee: line.kind === "sale" ? 1200 : 800 } }))
+  const feeUnitPrice = 800
+  const feeSettlementDate = shanghaiDate(new Date(Date.UTC(Number(date.slice(0, 4)), Number(date.slice(4, 6)), 1)))
+  const fees = tickets.map((line, index) => ({
+    ...line,
+    fields: {
+      companyNo: "DEMO",
+      serviceType: "03",
+      serviceTypeDetail: "1",
+      serviceFee: feeUnitPrice,
+      trainCode: line.fields.trainCode,
+      coachNo: String(index + 1).padStart(2, "0"),
+      seatNo: "08A",
+      seatTypeCode: "O",
+      statisticsDetailDate: date,
+      statisticsDate: feeSettlementDate,
+      statisticsFlag: "0"
+    }
+  }))
   const hasDifference = Number(date.slice(-2)) % 2 === 0
   const localOrders = orders.map((line, index) =>
     index === 1 && hasDifference ? { ...line, fields: { ...line.fields, ticketStatus: "已出票" } } : line
   )
   const localFees = fees.map((line, index) =>
-    index === 1 && hasDifference ? { ...line, fields: { serviceFee: 600 } } : line
+    index > 0 && hasDifference ? { ...line, fields: { ...line.fields, serviceFee: index === 1 ? 600 : 700 } } : line
+  )
+  const settlementOwners = Object.fromEntries(
+    tickets.map(({ sequenceNo }) => [sequenceNo, demoSettlementOwner(sequenceNo)])
   )
   const result: DayData = {
     prepayment: {
@@ -60,7 +101,7 @@ export function demoDay(date: string) {
       },
       totalDepositedFen: 32000000,
       orderCount: new Set(orders.map((order) => order.sequenceNo)).size,
-      dailyCosts: { ticketFen: 27780, serviceFen: 2800, apiFen: 1000 },
+      dailyCosts: { ticketFen: 27780, serviceFen: feeUnitPrice * fees.length, apiFen: 1000 },
       ledger: [
         {
           tradeDate: date,
@@ -84,6 +125,7 @@ export function demoDay(date: string) {
       revision: date,
       complete: true,
       official: tickets,
+      settlementOwners,
       canSubmitExceptions: true,
       local:
         Number(date.slice(-2)) % 7 === 3
@@ -128,7 +170,7 @@ export function demoDay(date: string) {
       ]
     },
     orders: { revision: date, complete: true, official: orders, local: localOrders },
-    "service-fees": { revision: date, complete: true, official: fees, local: localFees }
+    "service-fees": { revision: date, complete: true, official: fees, local: localFees, settlementOwners }
   }
   days.set(date, result)
   return result
@@ -268,16 +310,35 @@ export function demoSettlementMonth(month: string) {
           kind: "sale",
           fields: { trainCode: "G18", ticketPrice: 47000, serviceFee: 1200 }
         })
-        snapshot.official = [...snapshot.official, ...additions]
-        if (snapshot.local.length)
-          snapshot.local = [...snapshot.local, ...additions.map((line) => ({ ...line, fields: { ...line.fields } }))]
+        const bankRefund: TicketLine = {
+          sequenceNo: `DEMO-${date}-6`,
+          ticketNo: `T-${date}-6`,
+          kind: "refund",
+          fields: { trainCode: "G870", ticketPrice: 38800, returnTotal: 35000, returnCost: 3800 }
+        }
+        snapshot.official = [...snapshot.official, ...additions, bankRefund]
+        snapshot.settlementOwners = Object.fromEntries(
+          snapshot.official.map(({ sequenceNo }) => [sequenceNo, demoSettlementOwner(sequenceNo)])
+        )
+        if (snapshot.local.length) {
+          const localRefund = {
+            ...bankRefund,
+            fields:
+              day % 2 === 0 ? { ...bankRefund.fields, returnTotal: 34800, returnCost: 4000 } : { ...bankRefund.fields }
+          }
+          snapshot.local = [
+            ...snapshot.local,
+            ...additions.map((line) => ({ ...line, fields: { ...line.fields } })),
+            localRefund
+          ]
+        }
       }
       return { date, snapshot }
     })
 }
 
 // API 调用明细 v0.2 演示数据，字段与财务文档 v0.29 §2.18 一致。
-export function demoApiFees(query: import("./api-fees").ApiFeeQuery): import("./api-fees").ApiFeePage {
+function demoApiFeeRows(query: Omit<import("./api-fees").ApiFeeQuery, "page">) {
   const rows: import("./reconciliation").Row[] = []
   const date = new Date(
     `${query.startDate.slice(0, 4)}-${query.startDate.slice(4, 6)}-${query.startDate.slice(6)}T00:00:00Z`
@@ -304,10 +365,122 @@ export function demoApiFees(query: import("./api-fees").ApiFeeQuery): import("./
     }
     date.setUTCDate(date.getUTCDate() + 1)
   }
-  return {
-    rows: rows.slice((query.page - 1) * 10, query.page * 10),
-    page: query.page,
-    pageSize: 10,
-    totalPages: Math.ceil(rows.length / 10)
+  return rows
+}
+
+export function demoApiFees(query: import("./api-fees").ApiFeeQuery): import("./api-fees").ApiFeePage {
+  const rows = demoApiFeeRows(query)
+  const usage = rows.flatMap((row) => {
+    const count = Number(row.requestSuccess)
+    const bankCount = Math.floor(count / 3)
+    const fields = {
+      statisticsDetailDate: String(row.statisticsDetailDate),
+      apiClass: String(row.apiClass),
+      apiType: String(row.apiType),
+      apiUrl: String(row.apiUrl)
+    }
+    return [
+      { ...fields, owner: "group" as const, requestSuccess: count - bankCount },
+      { ...fields, owner: "bank" as const, requestSuccess: bankCount }
+    ]
+  })
+  return apiFeePage(demoApiDailyFees(rows), query.page, rows, usage)
+}
+
+function demoApiDailyFees(rows: ReturnType<typeof demoApiFeeRows>) {
+  return rows.map(({ companyNo, apiClass, statisticsDetailDate, requestSuccess, requestTotal }) => {
+    const date = String(statisticsDetailDate)
+    const nextDay = new Date(`${date.slice(0, 4)}-${date.slice(4, 6)}-${date.slice(6)}T00:00:00Z`)
+    nextDay.setUTCDate(nextDay.getUTCDate() + 1)
+    const serviceFee = apiClass === "4" ? 0 : 5
+    const deductCount = serviceFee === 0 ? 0 : Math.min(20, Number(requestSuccess))
+    const apiCallCount = Number(requestSuccess) - deductCount
+    return {
+      companyNo,
+      apiClass,
+      statisticsDate: nextDay.toISOString().slice(0, 10).replace(/-/g, ""),
+      statisticsDetailDate,
+      requestSuccess,
+      requestTotal,
+      serviceFee,
+      deductCount,
+      realServiceFee: apiCallCount * serviceFee,
+      apiCallCount
+    }
+  })
+}
+
+const demoTrafficEdits = new Map<string, LocalApiUsage>()
+let demoTrafficAssignmentCount = 0
+const demoPostalNumbers: Record<string, string> = {
+  湖北邮政: "DEMO-HUBEI",
+  湖南邮政: "DEMO-HUNAN",
+  广东邮政: "DEMO-GUANGDONG"
+}
+
+function demoTrafficSource(query: TrafficFeeQuery) {
+  const details = demoApiFeeRows(query)
+  const dailyFees = demoApiDailyFees(details)
+  const usage = details.flatMap((row) => {
+    const count = Number(row.requestSuccess)
+    const hubei = Math.floor(count * 0.55)
+    const hunan = Math.floor(count * 0.3)
+    const groups = [
+      { subcompanyName: "湖北邮政", requestSuccess: hubei },
+      { subcompanyName: "湖南邮政", requestSuccess: hunan },
+      { subcompanyName: "广东邮政", requestSuccess: count - hubei - hunan - 1 }
+    ]
+    return groups.map((group): LocalApiUsage => {
+      const id = JSON.stringify([row.statisticsDetailDate, row.apiClass, row.apiUrl, group.subcompanyName])
+      return (
+        demoTrafficEdits.get(id) ?? {
+          id,
+          revision: "1",
+          statisticsDetailDate: String(row.statisticsDetailDate),
+          apiClass: String(row.apiClass),
+          apiType: String(row.apiType),
+          apiUrl: String(row.apiUrl),
+          subcompanyNo: demoPostalNumbers[group.subcompanyName],
+          owner: "group",
+          ...group
+        }
+      )
+    })
+  })
+  for (const [id, row] of demoTrafficEdits) {
+    if (
+      id.startsWith("DEMO-ASSIGN-") &&
+      row.statisticsDetailDate >= query.startDate &&
+      row.statisticsDetailDate <= query.endDate
+    )
+      usage.push(row)
   }
+  return { details, dailyFees, usage }
+}
+
+export function demoTrafficFees(query: TrafficFeeQuery) {
+  const { details, dailyFees, usage } = demoTrafficSource(query)
+  return summarizeTrafficFees(query, details, dailyFees, usage, true)
+}
+
+export function demoEditTrafficFee(edit: TrafficFeeEdit) {
+  validateTrafficFeeEdit(edit)
+  const query = { startDate: edit.date, endDate: edit.date }
+  const { details, dailyFees, usage } = demoTrafficSource(query)
+  const party = {
+    subcompanyName: edit.settlementParty,
+    subcompanyNo:
+      demoPostalNumbers[edit.settlementParty] ??
+      `DEMO-POST-${postalSettlementParties.indexOf(edit.settlementParty) + 1}`,
+    owner: "group" as const
+  }
+  const next = applyTrafficFeeEdit(usage, edit, party, { details, dailyFees })
+  if (edit.fromUnassigned) {
+    const id = `DEMO-ASSIGN-${++demoTrafficAssignmentCount}`
+    demoTrafficEdits.set(id, { ...next[next.length - 1], id, revision: "1" })
+  } else {
+    const updated = next.find((row) => row.id === edit.id)!
+    demoTrafficEdits.set(edit.id, { ...updated, revision: String(Number(edit.revision) + 1) })
+  }
+  return { message: "流量费归属记录已修改" }
 }

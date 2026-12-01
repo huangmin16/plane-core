@@ -3,10 +3,19 @@ import {
   differenceLabels,
   compareSnapshot,
   type CheckSnapshot,
+  type SettlementOwner,
   type TicketKind,
   type TicketLine
 } from "./reconciliation"
-import { settlementReview, verifySettlementSubmission } from "./settlement-review"
+import {
+  groupSettlement,
+  hasCompleteSettlementOwners,
+  settlementOwner,
+  settlementReview,
+  verifySettlementSubmission
+} from "./settlement-review"
+
+export const settlementOwnerLabels = { group: "集团", bank: "银行" }
 
 export type SettlementMonthQuery = {
   month: string
@@ -16,6 +25,7 @@ export type SettlementMonthQuery = {
   status?: "normal" | "failed"
   startDate?: string
   endDate?: string
+  owner?: SettlementOwner
 }
 
 export type SettlementDayRef = { date: string; revision: string }
@@ -37,6 +47,8 @@ export const settlementAmounts: Record<TicketKind, Record<string, string>> = {
 
 export function validateSettlementMonth(query: SettlementMonthQuery) {
   monthDates(query.month)
+  if (query.owner !== undefined && query.owner !== "group" && query.owner !== "bank")
+    throw new Error("请选择有效的归属方")
   if (query.status !== undefined && query.status !== "normal" && query.status !== "failed")
     throw new Error("请选择有效的对账状态")
   if (query.startDate !== undefined) officialDate(query.startDate)
@@ -74,11 +86,15 @@ export function settlementMonthPage(days: SettlementDatedSnapshot[], query: Sett
   let submittedDays = 0
   const rows = days.flatMap(({ date, snapshot }) => {
     const review = settlementReview(snapshot)
-    totals.official += review.officialTotal
-    totals.local += review.localTotal
-    exceptions += review.exceptions.length
-    marked += review.markedCount
-    if (review.exceptions.length) {
+    const scope = query.owner
+      ? review.rows.filter((row) => settlementOwner(snapshot, row.sequenceNo) === query.owner)
+      : review.rows
+    totals.official += scope.reduce((sum, row) => sum + (row.officialFen ?? 0), 0)
+    totals.local += scope.reduce((sum, row) => sum + (row.localFen ?? 0), 0)
+    const groupIssues = review.exceptions.filter((row) => settlementOwner(snapshot, row.sequenceNo) === "group")
+    exceptions += groupIssues.length
+    marked += groupIssues.filter((row) => row.marked).length
+    if (groupIssues.length) {
       if (snapshot.feedback?.result === "1") submittedDays++
       else pendingDays++
     }
@@ -97,23 +113,26 @@ export function settlementMonthPage(days: SettlementDatedSnapshot[], query: Sett
     return [...orders.values()].map((order) => {
       const { sequenceNo, kind } = order.official[0] ?? order.local[0]
       const status = orderIssues.get(sequenceNo)!
+      const owner = settlementOwner(snapshot, sequenceNo)
       return {
         date,
         sequenceNo,
+        owner,
         kind: kind!,
-        localTickets: snapshot.complete && !snapshot.feedback ? order.local : [],
+        localTickets: owner === "group" && snapshot.complete && !snapshot.feedback ? order.local : [],
         revision: snapshot.revision,
         official: amountTotals(order.official),
         local: amountTotals(order.local),
         reasons: [...order.reasons],
         abnormal: status.issueCount > 0,
         marked: status.marked,
-        markable: status.issueCount > 0 && snapshot.complete && !snapshot.feedback
+        markable: owner === "group" && status.issueCount > 0 && snapshot.complete && !snapshot.feedback
       }
     })
   })
   const filteredRows = rows.filter(
     (row) =>
+      (!query.owner || row.owner === query.owner) &&
       (!query.status || row.abnormal === (query.status === "failed")) &&
       (!query.startDate || row.date >= query.startDate) &&
       (!query.endDate || row.date <= query.endDate)
@@ -131,7 +150,8 @@ export function settlementMonthPage(days: SettlementDatedSnapshot[], query: Sett
     marked,
     pendingDays,
     submittedDays,
-    complete: days.length > 0 && days.every(({ snapshot }) => snapshot.complete),
+    complete:
+      days.length > 0 && days.every(({ snapshot }) => snapshot.complete && hasCompleteSettlementOwners(snapshot)),
     canSubmitExceptions: canSubmit
   }
 }
@@ -141,8 +161,11 @@ export function checkMonthSubmission(days: SettlementDatedSnapshot[], revision: 
   if (!canSubmit) throw new Error("仅超级管理员可提交整批核对异常")
   if (revision !== settlementMonthRevision(days.map(({ date, snapshot }) => ({ date, revision: snapshot.revision }))))
     throw new Error("账期数据已更新，请重新查询")
-  if (!days.length || days.some(({ snapshot }) => !snapshot.complete)) throw new Error("账期仍有日账未完整出账")
-  const pending = days.filter(({ snapshot }) => !snapshot.feedback && settlementReview(snapshot).exceptions.length)
+  if (!days.length || days.some(({ snapshot }) => !snapshot.complete || !hasCompleteSettlementOwners(snapshot)))
+    throw new Error("账期日账或订单归属尚未完整")
+  const pending = days
+    .map(({ date, snapshot }) => ({ date, snapshot: groupSettlement(snapshot) }))
+    .filter(({ snapshot }) => !snapshot.feedback && settlementReview(snapshot).exceptions.length)
   if (!pending.length) throw new Error("没有待提交的核对异常")
   for (const { date, snapshot } of pending) verifySettlementSubmission(snapshot, date, "1", canSubmit)
   return pending
@@ -160,6 +183,7 @@ export type SettlementEdit = {
 export function editSettlementAmount(snapshot: CheckSnapshot, edit: SettlementEdit) {
   if (!edit.revision || snapshot.revision !== edit.revision || !snapshot.complete || snapshot.feedback)
     throw new Error("日账已更新或已提交，请重新查询")
+  if (settlementOwner(snapshot, edit.sequenceNo) !== "group") throw new Error("仅集团订单可修改金额")
   if (
     !Object.prototype.hasOwnProperty.call(settlementAmounts[edit.kind] ?? {}, edit.field) ||
     !Number.isSafeInteger(edit.amountFen)

@@ -12,6 +12,7 @@ export type CheckPage = "settlement" | "orders" | "service-fees"
 export type DayFilter = { companyNo: string; date: string }
 export type Row = Record<string, string | number>
 export type TicketKind = "sale" | "refund" | "resign"
+export type SettlementOwner = "group" | "bank"
 export type TicketLine = { sequenceNo: string; ticketNo: string; kind?: TicketKind; fields: Row }
 export type CheckSnapshot = {
   revision: string
@@ -19,6 +20,7 @@ export type CheckSnapshot = {
   official: TicketLine[]
   local: TicketLine[]
   markedOrderIds?: string[]
+  settlementOwners?: Record<string, SettlementOwner>
   canSubmitExceptions?: boolean
   feedback?: { result: "1" | "2"; message: string }
 }

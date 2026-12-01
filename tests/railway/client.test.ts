@@ -3,10 +3,46 @@ import {
   buildTicketQuery,
   createOfficialClient,
   officialDate,
+  quarterCallDates,
+  settlementQuarters,
   syncTicketDay,
   type OfficialRequest,
   type OfficialResponse
 } from "../../src/api/railway/client"
+
+it("账期从本年第 1 季度列到当前季度，并覆盖每个季度的完整日期范围", () => {
+  expect(settlementQuarters("20280101")).toEqual([
+    {
+      value: 1,
+      label: "2028 年第 1 季度",
+      months: ["202801", "202802", "202803"],
+      startDate: "20280101",
+      endDate: "20280331"
+    }
+  ])
+  expect(settlementQuarters("20260401").map(({ value }) => value)).toEqual([1, 2])
+  const quarters = settlementQuarters("20261201")
+  expect(quarters.map(({ value }) => value)).toEqual([1, 2, 3, 4])
+  expect(quarters[3]).toMatchObject({
+    months: ["202610", "202611", "202612"],
+    startDate: "20261001",
+    endDate: "20261231"
+  })
+})
+
+it("调用日期默认覆盖可查询的季度范围，自选日期不得跨季度或晚于昨日", () => {
+  const [first, second] = settlementQuarters("20260520")
+  expect(quarterCallDates(first, "20260519")).toEqual({ startDate: "20260101", endDate: "20260331" })
+  expect(quarterCallDates(second, "20260519")).toEqual({ startDate: "20260401", endDate: "20260519" })
+  expect(quarterCallDates(second, "20260519", ["20260428", "20260510"])).toEqual({
+    startDate: "20260428",
+    endDate: "20260510"
+  })
+  expect(() => quarterCallDates(second, "20260331")).toThrow("暂无")
+  expect(() => quarterCallDates(second, "20260519", ["20260331", "20260401"])).toThrow("账期")
+  expect(() => quarterCallDates(second, "20260519", ["20260519", "20260520"])).toThrow("昨日")
+})
+
 const page = (
   index: number,
   total: number,

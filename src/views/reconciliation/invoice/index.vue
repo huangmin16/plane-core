@@ -3,7 +3,7 @@ import { computed, ref, reactive, onMounted } from "vue"
 import { ElMessage, ElMessageBox } from "element-plus"
 import { settlementParties } from "@/api/railway/settlement-parties"
 import SearchForm from "@/components/SearchForm/index.vue"
-import { tableColumns } from "./config"
+import { tableColumns, trainInvoiceRecipientCities } from "./config"
 import ViewInvoiceDialog from "./components/ViewInvoiceDialog.vue"
 import RecheckDialog from "./components/RecheckDialog.vue"
 import EditDialog from "./components/EditDialog.vue"
@@ -294,6 +294,11 @@ const trainDemoRows = settlementParties.flatMap((party, partyIndex) =>
     const id = `${partyIndex + 1}${String(index + 1).padStart(3, "0")}`
     const amount = 128 + index * 35
     const invoiceNo = `DEMO-INV-${id}`
+    const cities = trainInvoiceRecipientCities[party]
+    const cityIndex = cities ? (index + Math.floor(index / 3)) % cities.length : 0
+    const recipient = cities ? `${cities[cityIndex]}邮政` : party
+    const recipientTaxNo = `DEMO-TAX-${partyIndex + 1}-${cityIndex + 1}`
+    const status = ["对账异常", "对账完成", "对账中"][index % 3]
     return {
       orderNo: `TRAIN-${id}`,
       subOrderNo: `TRAIN-${id}-1`,
@@ -305,21 +310,21 @@ const trainDemoRows = settlementParties.flatMap((party, partyIndex) =>
       instName: party,
       orderAmount: amount,
       invoiceAmount: index % 3 === 0 ? amount - 10 : amount,
-      reconciliationStatus: ["对账异常", "对账完成", "对账中"][index % 3],
+      reconciliationStatus: status,
       invoiceDate: `${defaultPeriod}-${String(index + 1).padStart(2, "0")}`,
       orderCreateTime: `${defaultPeriod}-01 09:00:00`,
       outOrderId: `12306-${id}`,
       supplier: "12306",
       channelName: "12306",
-      taxpayername: party,
-      taxpayerId: `DEMO-TAX-${partyIndex + 1}`,
-      checkStatus: ["对账异常", "对账完成", "对账中"][index % 3],
+      taxpayername: recipient,
+      taxpayerId: recipientTaxNo,
+      checkStatus: status,
       accStatDate: defaultPeriod,
       invoices: [
         {
           invoiceNo,
-          buyerName: party,
-          buyerTaxNo: `DEMO-TAX-${partyIndex + 1}`,
+          buyerName: recipient,
+          buyerTaxNo: recipientTaxNo,
           invoiceType: "铁路电子客票",
           invoiceCode: "",
           billingDate: `${defaultPeriod}-01 10:00:00`,
@@ -411,7 +416,8 @@ onMounted(() => {
 // 获取状态标签类型
 const getStatusType = (status: string) => {
   if (status === "对账完成") return "success"
-  return "danger"
+  if (status === "对账中") return "warning"
+  return status.includes("异常") ? "danger" : "info"
 }
 
 const getSlotValue = (row: any, col: any) => {
@@ -426,8 +432,6 @@ const getSlotValue = (row: any, col: any) => {
       return row.employee || row.employeeInfoList || ""
     case "dateTime":
       return row.invoiceDate || ""
-    case "checkStatus":
-      return row.reconciliationStatus || row.invoiceStatus || row.billStatus || ""
     default:
       return row[col.prop] ?? ""
   }
@@ -542,9 +546,12 @@ const handleRemove = (row: any) => {
             :align="col.align"
           >
             <template #default="{ row }">
-              <template v-if="col.slot === 'reconciliationStatus'">
-                <el-tag :type="getStatusType(row.reconciliationStatus)">{{ row.reconciliationStatus }}</el-tag>
-              </template>
+              <el-tag
+                v-if="trainOnly && col.slot === 'checkStatus' && row.checkStatus"
+                :type="getStatusType(row.checkStatus)"
+              >
+                {{ row.checkStatus }}
+              </el-tag>
               <template v-else>
                 {{ getSlotValue(row, col) }}
               </template>

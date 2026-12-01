@@ -20,6 +20,7 @@ const refund: TicketLine = {
 const snapshot: CheckSnapshot = {
   revision: "r1",
   complete: true,
+  settlementOwners: { O1: "group", O2: "group" },
   official: [sale("O1", "T1", 1000), refund, sale("O2", "T3", 400)],
   local: [sale("O1", "T1", 990), refund]
 }
@@ -58,7 +59,9 @@ describe("日对账订单异常", () => {
       paymentReminder: vi.fn(),
       supplier: {
         ticketTotals: vi.fn(),
+        serviceFeeSummary: vi.fn(),
         apiFees: vi.fn(),
+        trafficFeeSource: vi.fn(),
         prepayment: vi.fn(),
         accountMonth: vi.fn(),
         dailyFees: vi.fn(),
@@ -186,6 +189,38 @@ describe("账期票款对账", () => {
     next.snapshot.markedOrderIds.push("O2")
     expect(() => checkMonthSubmission(days, result.revision, false)).toThrow("仅超级管理员")
     expect(checkMonthSubmission(days, result.revision, true).map((day) => day.date)).toEqual(["20260103"])
+  })
+
+  it("银行只读，账期标记及提交范围仅包含集团", () => {
+    const mixed: CheckSnapshot = {
+      ...snapshot,
+      settlementOwners: { O1: "group", O2: "bank" },
+      local: [...snapshot.local, sale("O2", "T3", 390)],
+      markedOrderIds: ["O1"]
+    }
+    const days = [{ date, snapshot: mixed }]
+    const bank = settlementMonthPage(days, { ...query, owner: "bank" }, true)
+    expect(bank).toMatchObject({
+      exceptions: 1,
+      marked: 1,
+      total: 1,
+      rows: [{ sequenceNo: "O2", owner: "bank", abnormal: true, markable: false, localTickets: [] }]
+    })
+    expect(() => markSettlementOrder(mixed, mixed.revision, "O2")).toThrow("仅集团")
+    expect(() =>
+      editSettlementAmount(mixed, {
+        revision: mixed.revision,
+        sequenceNo: "O2",
+        ticketNo: "T3",
+        kind: "sale",
+        field: "ticketPrice",
+        amountFen: 400
+      })
+    ).toThrow("仅集团")
+    const [pending] = checkMonthSubmission(days, bank.revision, true)
+    expect(pending.snapshot.official.every((ticket) => ticket.sequenceNo === "O1")).toBe(true)
+    const unknown = { ...mixed, settlementOwners: undefined }
+    expect(settlementMonthPage([{ date, snapshot: unknown }], query, true).complete).toBe(false)
   })
 })
 

@@ -1,4 +1,6 @@
 import { summaryFields, type SummaryDay } from "./ticket-summary"
+import { summarizeServiceFeeDay } from "./service-fee-review"
+import { validateApiFeeQuery, type ApiFeeQuery } from "./api-fees"
 import { editServiceFee } from "./service-fee-edit"
 import { monthDates, monthDays, officialDate } from "./client"
 import {
@@ -9,7 +11,7 @@ import {
   type SettlementDayRef,
   type SettlementMonthQuery
 } from "./settlement-month"
-import { markSettlementOrder, settlementReview, verifySettlementSubmission } from "./settlement-review"
+import { groupSettlement, markSettlementOrder, settlementReview, verifySettlementSubmission } from "./settlement-review"
 import type { RailwayCommand } from "./gateway"
 import { compareSnapshot, feedbackPayload, invoiceDifferences, shanghaiDate } from "./reconciliation"
 import type {
@@ -23,6 +25,15 @@ import type {
   TicketLine
 } from "./reconciliation"
 import type { createRailwaySupplier } from "./supplier"
+import {
+  applyTrafficFeeEdit,
+  summarizeTrafficFees,
+  validateTrafficFeeEdit,
+  validateTrafficFeeQuery,
+  type LocalApiUsage,
+  type TrafficFeeParty,
+  type TrafficFeeQuery
+} from "./traffic-fees"
 
 export type RailwayActor = { isSuperAdmin: boolean }
 
@@ -30,10 +41,16 @@ type Feedback = NonNullable<CheckSnapshot["feedback"]>
 type InvoiceSync = (filter: DayFilter) => Promise<void>
 type Platform = {
   defaultCompanyNo: string
+  localApiUsage?: (companyNo: string, query: TrafficFeeQuery) => Promise<LocalApiUsage[]>
+  editLocalApiUsage?: (
+    filter: DayFilter,
+    settlementParty: string,
+    update: (current: LocalApiUsage[], party: TrafficFeeParty) => LocalApiUsage[]
+  ) => Promise<void>
   localTicketSummary?: (
     companyNo: string,
     month: string
-  ) => Promise<{ date: string; values: import("./reconciliation").Row; complete: boolean }[]>
+  ) => Promise<Pick<SummaryDay, "date" | "group" | "bank" | "complete">[]>
   monthlyFunds?: (
     companyNo: string,
     month: string
@@ -49,6 +66,7 @@ type Platform = {
     rows: TicketLine[]
     settlementDates: string[]
     sequenceNos: string[]
+    settlementOwners?: CheckSnapshot["settlementOwners"]
   }>
   settlementMonths?: {
     read(companyNo: string, month: string): Promise<SettlementDayRef[] | undefined>
@@ -104,7 +122,13 @@ export function createRailwayService(platform: Platform) {
       : page === "orders"
         ? supplier.orders(filter, local.sequenceNos)
         : supplier.serviceFees(filter))
-    const snapshot = { revision: "", complete: local.complete, official, local: local.rows }
+    const snapshot = {
+      revision: "",
+      complete: local.complete,
+      official,
+      local: local.rows,
+      ...(page === "orders" ? {} : { settlementOwners: local.settlementOwners ?? {} })
+    }
     compareSnapshot(page, snapshot)
     return snapshots.publish(page, filter, snapshot, local.revision)
   }
@@ -145,6 +169,7 @@ export function createRailwayService(platform: Platform) {
           revision: "",
           official,
           local: local.rows,
+          settlementOwners: local.settlementOwners ?? {},
           complete: local.complete && (!local.rows.length || local.settlementDates.length > 0)
         }
         settlementReview(snapshot)
@@ -170,6 +195,23 @@ export function createRailwayService(platform: Platform) {
   }
 
   return {
+    async serviceFeeSummary(month: string) {
+      const dates = monthDays(month, shanghaiDate(new Date(Date.now() - 86400000)))
+      const official = await supplier.serviceFeeSummary(companyNo, month)
+      const summaries = []
+      for (let index = 0; index < dates.length; index += 5) {
+        summaries.push(
+          ...(await Promise.all(
+            dates.slice(index, index + 5).map(async (date) => {
+              const local = await platform.localDay("service-fees", { companyNo, date })
+              const records = official.filter((row) => row.statisticsDetailDate === date)
+              return summarizeServiceFeeDay(date, local, records.length === 1 ? records[0] : undefined)
+            })
+          ))
+        )
+      }
+      return summaries.reverse()
+    },
     async ticketSummary(month: string): Promise<SummaryDay[]> {
       monthDates(month)
       const [official, local] = await Promise.all([
@@ -178,7 +220,8 @@ export function createRailwayService(platform: Platform) {
       ])
       return monthDays(month, shanghaiDate(new Date(Date.now() - 86400000))).map((date) => {
         const records = official.filter((row) => row.statisticsDate === date)
-        const stored = local?.filter((row) => row.date === date)
+        const matches = local?.filter((row) => row.date === date)
+        const stored = matches?.length === 1 ? matches[0] : undefined
         const values =
           records.length === 1
             ? Object.fromEntries(
@@ -192,8 +235,9 @@ export function createRailwayService(platform: Platform) {
         return {
           date,
           official: values,
-          local: stored?.length === 1 ? stored[0].values : undefined,
-          complete: records.length === 1 && stored?.length === 1 && stored[0].complete,
+          group: stored?.group,
+          bank: stored?.bank,
+          complete: records.length === 1 && stored?.complete === true && !!stored.group && !!stored.bank,
           orderDates: [
             ...new Set(
               records.map((row) => String(row.statisticsDetailDate ?? "")).filter((date) => /^\d{8}$/.test(date))
@@ -223,7 +267,21 @@ export function createRailwayService(platform: Platform) {
       }
       return { ...account, totalDepositedFen, monthlyFunds, dailyCosts }
     },
-    apiFees: (query: import("./api-fees").ApiFeeQuery) => supplier.apiFees(companyNo, query),
+    async apiFees(query: ApiFeeQuery) {
+      validateApiFeeQuery(query)
+      const { startDate, endDate, apiClass } = query
+      const usage = await platform.localApiUsage?.(companyNo, { startDate, endDate }).catch(() => undefined)
+      return supplier.apiFees(companyNo, query, apiClass ? usage?.filter((row) => row.apiClass === apiClass) : usage)
+    },
+    async trafficFees(query: TrafficFeeQuery) {
+      validateTrafficFeeQuery(query)
+      if (!platform.localApiUsage) throw new Error("尚未接入子公司 API 调用记录")
+      const [source, usage] = await Promise.all([
+        supplier.trafficFeeSource(companyNo, query),
+        platform.localApiUsage(companyNo, query)
+      ])
+      return summarizeTrafficFees(query, source.details, source.dailyFees, usage, Boolean(platform.editLocalApiUsage))
+    },
     feeMonth: (month: string) => supplier.feeMonth(companyNo, month),
     async day(page: RailwayPage, date: string, actor?: RailwayActor): Promise<DayData[RailwayPage]> {
       const filter = { companyNo, date: officialDate(date) }
@@ -255,6 +313,17 @@ export function createRailwayService(platform: Platform) {
       const filter = { companyNo, date: officialDate(date) }
       let message: string
       switch (command.type) {
+        case "edit-traffic-fee": {
+          const edit = { ...command, date: filter.date }
+          validateTrafficFeeEdit(edit)
+          if (!platform.editLocalApiUsage) throw new Error("尚未接入本地调用记录修改服务")
+          const query = { startDate: filter.date, endDate: filter.date }
+          const source = await supplier.trafficFeeSource(companyNo, query)
+          await platform.editLocalApiUsage(filter, edit.settlementParty, (current, party) =>
+            applyTrafficFeeEdit(current, edit, party, source)
+          )
+          return { message: "流量费归属记录已修改" }
+        }
         case "submit-settlement-month": {
           const superAdmin = actor?.isSuperAdmin === true
           if (!superAdmin) throw new Error("仅超级管理员可提交整批核对异常")
@@ -264,8 +333,9 @@ export function createRailwayService(platform: Platform) {
             const businessDay = { companyNo, date }
             await snapshots.feedback("settlement", businessDay, snapshot.revision, async (latest) => {
               if (latest.revision !== snapshot.revision) throw new Error("日账已更新，请重新查询账期")
-              verifySettlementSubmission(latest, date, "1", superAdmin)
-              return supplier.feedback("settlement", businessDay, latest)
+              const group = groupSettlement(latest)
+              verifySettlementSubmission(group, date, "1", superAdmin)
+              return supplier.feedback("settlement", businessDay, group)
             })
             sent++
           }
@@ -294,13 +364,14 @@ export function createRailwayService(platform: Platform) {
           if (command.page === "settlement" && command.result === "1" && !superAdmin)
             throw new Error("仅超级管理员可提交整日核对异常")
           const result = await snapshots.feedback(command.page, filter, command.revision, async (snapshot) => {
+            const scope = groupSettlement(snapshot)
             if (
               snapshot.revision !== command.revision ||
-              feedbackPayload(command.page, filter, snapshot).statisticsFlag !== command.result
+              feedbackPayload(command.page, filter, scope).statisticsFlag !== command.result
             )
               throw new Error("核对结果已变化，请重新获取")
-            if (command.page === "settlement") verifySettlementSubmission(snapshot, date, command.result, superAdmin)
-            return supplier.feedback(command.page, filter, snapshot)
+            if (command.page === "settlement") verifySettlementSubmission(scope, date, command.result, superAdmin)
+            return supplier.feedback(command.page, filter, scope)
           })
           message = result.message
           break
