@@ -2,6 +2,13 @@ import { validateApiFeeQuery, type ApiFeeQuery, type ApiFeePage } from "./api-fe
 import { editServiceFee, type ServiceFeeEdit } from "./service-fee-edit"
 import { monthDates, officialDate } from "./client"
 import {
+  managedOrderTicket,
+  previousOrderMonth,
+  validateOrderOwnerEdit,
+  type ManagedOrderTicket,
+  type OrderOwnerEdit
+} from "./order-management"
+import {
   checkMonthSubmission,
   editSettlementAmount,
   type SettlementEdit,
@@ -65,6 +72,50 @@ export async function querySettlementMonth(query: SettlementMonthQuery): Promise
     timeout: 60000
   })
   return data
+}
+
+const demoOrderOwners = new Map<string, OrderOwnerEdit["owner"]>()
+
+export async function queryOrderManagement(month: string): Promise<ManagedOrderTicket[]> {
+  monthDates(month)
+  if (railwayDemo) {
+    const { demoSettlementMonth } = await import("./demo")
+    return demoSettlementMonth(month).flatMap(({ date, snapshot }) =>
+      snapshot.official.map((line) => {
+        const owner = demoOrderOwners.get(line.sequenceNo)
+        const local = owner
+          ? { settlementOwners: { [line.sequenceNo]: owner } }
+          : month === previousOrderMonth() && /[123]$/.test(line.sequenceNo)
+            ? {}
+            : snapshot
+        return managedOrderTicket(line, date, date, local)
+      })
+    )
+  }
+  const { request } = await import("@/utils/service")
+  const { data } = await request<{ data: ManagedOrderTicket[] }>({
+    baseURL: railwayApiBase,
+    url: "/railway-reconciliation/order-management",
+    method: "get",
+    params: { month },
+    timeout: 120000
+  })
+  return data
+}
+
+export async function updateOrderOwner(edit: OrderOwnerEdit): Promise<void> {
+  validateOrderOwnerEdit(edit)
+  if (railwayDemo) {
+    demoOrderOwners.set(edit.sequenceNo, edit.owner)
+    return
+  }
+  const { request } = await import("@/utils/service")
+  await request({
+    baseURL: railwayApiBase,
+    url: "/railway-reconciliation/order-management",
+    method: "post",
+    data: edit
+  })
 }
 
 export async function queryApiFees(query: ApiFeeQuery): Promise<ApiFeePage> {

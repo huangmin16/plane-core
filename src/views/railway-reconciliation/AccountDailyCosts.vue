@@ -15,10 +15,8 @@ const columns = {
   changeFee: "改签手续费",
   resignOldTicket: "改签原票总额",
   ticket: "票款净额",
-  service: "出票服务费",
   api: "API 服务费",
   ticketStatus: "票款对账状态",
-  serviceStatus: "出票服务费结算状态",
   ticketSaleCount: "售票总数",
   ticketReturnCount: "退票总数",
   ticketResignCount: "改签票总数"
@@ -27,13 +25,6 @@ const ticketStatuses: Record<string, string> = {
   "0": "待核对",
   "1": "核对失败",
   "2": "核对成功"
-}
-const serviceStatuses: Record<string, string> = {
-  "0": "待核对",
-  "1": "核对失败",
-  "2": "核对成功",
-  "3": "已转账",
-  "4": "已收款"
 }
 const fractionalYuan = new Intl.NumberFormat("zh-CN", {
   style: "currency",
@@ -64,10 +55,8 @@ const rows = computed(() =>
       refundFee: formatYuan(day.refundFeeFen),
       changeFee: formatYuan(day.changeFeeFen),
       ticket: formatYuan(day.ticketFen),
-      service: formatYuan(day.serviceFen),
       api: formatFractionalYuan(day.apiFen),
       ticketStatus: day.ticketStatisticsFlags?.map((flag) => ticketStatuses[flag] ?? "未知状态").join("、") || "—",
-      serviceStatus: day.serviceStatisticsFlags?.map((flag) => serviceStatuses[flag] ?? "未知状态").join("、") || "—",
       total: formatFractionalYuan(totalSpending(day)),
       accountCash: day.accountCash ?? "—"
     }))

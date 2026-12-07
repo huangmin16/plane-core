@@ -70,6 +70,7 @@ describe("日对账订单异常", () => {
         serviceFees: vi.fn(),
         settlement: vi.fn().mockResolvedValue(snapshot.official),
         settlementMonth: vi.fn(),
+        orderManagementDay: vi.fn(),
         feedback: supplierFeedback
       },
       snapshots: {

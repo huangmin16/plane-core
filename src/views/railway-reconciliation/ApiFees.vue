@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { onMounted, ref, shallowRef } from "vue"
+import { computed, onMounted, ref, shallowRef } from "vue"
 import { quarterCallDates, settlementQuarters } from "@/api/railway/client"
 import { apiClasses, type ApiFeePage, type ApiFeeQuery } from "@/api/railway/api-fees"
 import { queryApiFees, railwayDemo } from "@/api/railway/gateway"
+import { readFen } from "@/api/railway/money"
 import { shanghaiDate } from "@/api/railway/reconciliation"
 const quarters = settlementQuarters(shanghaiDate())
 const quarter = shallowRef(quarters.length)
@@ -13,16 +14,43 @@ const result = shallowRef<ApiFeePage>()
 const busy = ref(false)
 const error = ref("")
 const columns = {
-  apiClass: "接口分类",
   statisticsDate: "统计日期",
-  statisticsDetailDate: "明细日期",
-  requestSuccess: "有效请求次数",
-  requestTotal: "总请求次数",
+  apiClass: "接口分类",
+  requestSuccess: "12306记录次数",
+  requestTotal: "系统记录次数",
   serviceFee: "单价（分/次）",
   deductCount: "当日抵扣次数",
   realServiceFee: "实际应付服务费（分）",
   apiCallCount: "流量调用次数"
 }
+const dateSpans = computed(() => {
+  const rows = result.value?.rows ?? []
+  const spans: number[] = []
+  let first = 0
+  for (const [index, row] of rows.entries()) {
+    if (index > 0 && row.statisticsDate && row.statisticsDate === rows[index - 1].statisticsDate) {
+      spans[first] += 1
+      spans.push(0)
+    } else {
+      first = index
+      spans.push(1)
+    }
+  }
+  return spans
+})
+
+function spanRows({ column, rowIndex }: { column: { property: string }; rowIndex: number }) {
+  if (column.property !== "statisticsDate") return
+  const rowspan = dateSpans.value[rowIndex] ?? 1
+  return [rowspan, rowspan ? 1 : 0]
+}
+
+function countsDiffer(system: unknown, official: unknown) {
+  const systemCount = readFen(system)
+  const officialCount = readFen(official)
+  return systemCount !== undefined && officialCount !== undefined && systemCount !== officialCount
+}
+
 const amountFormat = new Intl.NumberFormat("zh-CN", {
   style: "currency",
   currency: "CNY",
@@ -142,7 +170,7 @@ onMounted(() => {
           </el-table-column>
         </el-table>
       </el-card>
-      <el-table :data="result.rows" stripe empty-text="暂无 API 服务费记录">
+      <el-table :data="result.rows" :span-method="spanRows" stripe empty-text="暂无 API 服务费记录">
         <el-table-column
           v-for="(label, field) in columns"
           :key="field"
@@ -150,9 +178,15 @@ onMounted(() => {
           :label="label"
           :min-width="field === 'realServiceFee' ? 170 : 125"
         >
-          <template #default="{ row }">{{
-            field === "apiClass" ? (apiClasses[row[field]] ?? row[field] ?? "—") : (row[field] ?? "—")
-          }}</template>
+          <template #default="{ row }">
+            <span
+              :class="{
+                'count-difference': field === 'requestTotal' && countsDiffer(row.requestTotal, row.requestSuccess)
+              }"
+            >
+              {{ field === "apiClass" ? (apiClasses[row[field]] ?? row[field] ?? "—") : (row[field] ?? "—") }}
+            </span>
+          </template>
         </el-table-column>
       </el-table>
       <el-pagination
@@ -189,5 +223,8 @@ onMounted(() => {
 .el-pagination {
   margin-top: 16px;
   justify-content: flex-end;
+}
+.count-difference {
+  color: var(--el-color-danger);
 }
 </style>

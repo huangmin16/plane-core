@@ -1,6 +1,7 @@
 import { monthDates } from "./client"
 import { readFen } from "./money"
-import { type Row } from "./reconciliation"
+import { type Row, type TicketLine } from "./reconciliation"
+import { settlementOwner } from "./settlement-review"
 export const summaryFields = {
   ticketPriceSaleTotal: "售票总额",
   ticketPriceReturnTotal: "退票总额",
@@ -15,6 +16,8 @@ export const summaryFields = {
 export type SummaryDay = {
   date: string
   official?: Row
+  officialGroup?: Row
+  officialBank?: Row
   group?: Row
   bank?: Row
   complete: boolean
@@ -22,6 +25,8 @@ export type SummaryDay = {
 }
 export function compareSummary(day: SummaryDay) {
   const differences: string[] = []
+  const groupDifferences: string[] = []
+  const bankDifferences: string[] = []
   let complete = day.complete
   for (const key of Object.keys(summaryFields)) {
     const official = readFen(day.official?.[key])
@@ -32,40 +37,78 @@ export function compareSummary(day: SummaryDay) {
     } else if (official !== group + bank) {
       differences.push(key)
     }
+    for (const [split, local, mismatches] of [
+      [day.officialGroup, group, groupDifferences],
+      [day.officialBank, bank, bankDifferences]
+    ] as const) {
+      if (!split) continue
+      const value = readFen(split[key])
+      if (value === undefined || local === undefined) complete = false
+      else if (value !== local) mismatches.push(key)
+    }
   }
-  return { ...day, differences, status: !complete ? "待对账" : differences.length ? "核对异常" : "核对正常" }
+  return {
+    ...day,
+    differences,
+    groupDifferences,
+    bankDifferences,
+    status: !complete
+      ? "待对账"
+      : differences.length || groupDifferences.length || bankDifferences.length
+        ? "核对异常"
+        : "核对正常"
+  }
+}
+
+export function aggregateTicketSummary(lines: TicketLine[]): Row {
+  const sum = (kind: TicketLine["kind"], field: string) => {
+    let total = 0
+    for (const line of lines) {
+      if (line.kind !== kind) continue
+      const value = readFen(line.fields[field])
+      if (value === undefined || !Number.isSafeInteger(total + value)) return
+      total += value
+    }
+    return total
+  }
+  const sale = sum("sale", "ticketPrice")
+  const refund = sum("refund", "returnTotal")
+  const old = sum("resign", "ticketPrice")
+  const change = sum("resign", "resignCost")
+  const net =
+    sale !== undefined && change !== undefined && refund !== undefined && old !== undefined
+      ? readFen(sale + change - refund - old)
+      : undefined
+  const values = {
+    ticketPriceSaleTotal: sale,
+    ticketPriceReturnTotal: refund,
+    resignOldTicketPriceTotal: old,
+    returnCostTotal: sum("refund", "returnCost"),
+    resignCostTotal: change,
+    netTicketPrice: net,
+    ticketSaleSum: lines.filter((line) => line.kind === "sale").length,
+    ticketReturnSum: lines.filter((line) => line.kind === "refund").length,
+    ticketResignSum: lines.filter((line) => line.kind === "resign").length
+  }
+  return Object.fromEntries(
+    Object.entries(values).flatMap(([key, value]) => (value === undefined ? [] : [[key, value]]))
+  )
 }
 export async function queryTicketSummary(month: string): Promise<SummaryDay[]> {
   monthDates(month)
   const { railwayDemo } = await import("./gateway")
   if (railwayDemo) {
-    const { demoSettlementMonth, demoSettlementOwner } = await import("./demo")
-    const aggregate = (lines: import("./reconciliation").TicketLine[]): Row => {
-      const sum = (kind: string, field: string) =>
-        lines.filter((line) => line.kind === kind).reduce((total, line) => total + Number(line.fields[field] ?? 0), 0)
-      const sale = sum("sale", "ticketPrice"),
-        refund = sum("refund", "returnTotal"),
-        old = sum("resign", "ticketPrice"),
-        change = sum("resign", "resignCost")
-      return {
-        ticketPriceSaleTotal: sale,
-        ticketPriceReturnTotal: refund,
-        resignOldTicketPriceTotal: old,
-        returnCostTotal: sum("refund", "returnCost"),
-        resignCostTotal: change,
-        netTicketPrice: sale + change - refund - old,
-        ticketSaleSum: lines.filter((line) => line.kind === "sale").length,
-        ticketReturnSum: lines.filter((line) => line.kind === "refund").length,
-        ticketResignSum: lines.filter((line) => line.kind === "resign").length
-      }
-    }
+    const { demoSettlementMonth } = await import("./demo")
     return demoSettlementMonth(month).map(({ date, snapshot }) => {
-      const isBank = (line: import("./reconciliation").TicketLine) => demoSettlementOwner(line.sequenceNo) === "bank"
+      const group = (line: TicketLine) => settlementOwner(snapshot, line.sequenceNo) === "group"
+      const bank = (line: TicketLine) => settlementOwner(snapshot, line.sequenceNo) === "bank"
       return {
         date,
-        official: aggregate(snapshot.official),
-        group: aggregate(snapshot.local.filter((line) => !isBank(line))),
-        bank: aggregate(snapshot.local.filter(isBank)),
+        official: aggregateTicketSummary(snapshot.official),
+        officialGroup: aggregateTicketSummary(snapshot.official.filter(group)),
+        officialBank: aggregateTicketSummary(snapshot.official.filter(bank)),
+        group: aggregateTicketSummary(snapshot.local.filter(group)),
+        bank: aggregateTicketSummary(snapshot.local.filter(bank)),
         complete: snapshot.complete,
         orderDates: [date]
       }
@@ -77,7 +120,7 @@ export async function queryTicketSummary(month: string): Promise<SummaryDay[]> {
     url: "/railway-reconciliation/ticket-summary",
     method: "get",
     params: { month },
-    timeout: 60000
+    timeout: 120000
   })
   return data
 }

@@ -10,6 +10,25 @@ afterEach(() => {
 })
 
 describe("默认企业", () => {
+  it("订单管理演示仅上个月包含未归属订单，并可修改归属", async () => {
+    vi.resetModules()
+    vi.stubEnv("VITE_RAILWAY_API_BASE", "")
+    const { queryOrderManagement, updateOrderOwner } = await import("../../src/api/railway/gateway")
+    const { previousOrderMonth } = await import("../../src/api/railway/order-management")
+    const month = previousOrderMonth()
+    const olderMonth = previousOrderMonth(month + "15")
+    const rows = await queryOrderManagement(month)
+    const unassigned = rows.filter(({ owner }) => owner === "other")
+    expect(new Set(unassigned.map(({ kind }) => kind))).toEqual(new Set(["sale", "refund", "resign"]))
+    expect((await queryOrderManagement(olderMonth)).some(({ owner }) => owner === "other")).toBe(false)
+    const { orderDate, sequenceNo } = unassigned[0]
+    await updateOrderOwner({ month, orderDate, sequenceNo, owner: "bank" })
+    expect((await queryOrderManagement(month)).find((row) => row.sequenceNo === sequenceNo)?.owner).toBe("bank")
+    await expect(updateOrderOwner({ month: olderMonth, orderDate, sequenceNo, owner: "group" })).rejects.toThrow(
+      "仅上个月账期可修改归属方"
+    )
+  })
+
   it("查询及操作请求仅发送业务日期和操作字段", async () => {
     vi.resetModules()
     vi.stubEnv("VITE_RAILWAY_API_BASE", "/internal-api")
@@ -66,6 +85,7 @@ describe("默认企业", () => {
         accountMonth: vi.fn(),
         settlement: vi.fn(),
         settlementMonth: vi.fn(),
+        orderManagementDay: vi.fn(),
         dailyFees: vi.fn(),
         feeMonth: vi.fn(),
         orders: vi.fn(),

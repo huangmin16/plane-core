@@ -13,9 +13,9 @@ const month = ref(
   shanghaiDate(new Date(Date.UTC(Number(today.slice(0, 4)), Number(today.slice(4, 6)) - 2, 15))).slice(0, 6)
 )
 const detailRange = ref<[string, string]>()
-const detailSource = ref<Source>()
+const detailSource = ref<Party>()
 const detailStatus = ref<SettlementMonthQuery["status"]>()
-function drill(row: ReturnType<typeof compareSummary>, source: Source) {
+function drill(row: ReturnType<typeof compareSummary>, source: Party) {
   const dates = [...(row.orderDates ?? [])].sort()
   detailRange.value = dates.length ? [dates[0], dates[dates.length - 1]] : undefined
   detailSource.value = source
@@ -42,25 +42,31 @@ const canSubmit = computed(() =>
 const page = ref(1)
 const reviews = computed(() => days.value.map(compareSummary))
 const filtered = computed(() => reviews.value.filter((row) => !status.value || row.status === status.value))
-const sources = { group: "集团", bank: "银行", official: "12306" } as const
-type Source = keyof typeof sources
-const sourceOrder: Source[] = ["group", "bank", "official"]
+type Party = "group" | "bank"
+const sourceOrder = [
+  { key: "group", party: "group", label: "集团" },
+  { key: "officialGroup", party: "group", label: "集团（12306）", differences: "groupDifferences" },
+  { key: "bank", party: "bank", label: "银行" },
+  { key: "officialBank", party: "bank", label: "银行（12306）", differences: "bankDifferences" }
+] as const
 const tableRows = computed(() =>
   filtered.value
     .slice((page.value - 1) * 10, page.value * 10)
-    .flatMap((day) => sourceOrder.map((source) => ({ day, source, label: sources[source], values: day[source] })))
+    .flatMap((day) => sourceOrder.map((source) => ({ day, source, values: day[source.key] })))
 )
 const complete = computed(() => days.value.length > 0 && reviews.value.every((row) => row.status !== "待对账"))
-const sumNet = (source: Source) => days.value.reduce((sum, row) => sum + (readFen(row[source]?.netTicketPrice) ?? 0), 0)
+const sumNet = (source: Party | "official") =>
+  days.value.reduce((sum, row) => sum + (readFen(row[source]?.netTicketPrice) ?? 0), 0)
 const monthlyDifference = computed(() =>
   complete.value ? formatYuan(sumNet("official") - sumNet("group") - sumNet("bank")) : "—"
 )
-const total = (source: Source) => (complete.value ? formatYuan(sumNet(source)) : "—")
+const total = (source: Party | "official") => (complete.value ? formatYuan(sumNet(source)) : "—")
 
 function spanRows({ column, rowIndex }: { column: { property: string }; rowIndex: number }) {
   if (["day.date", "day.status"].includes(column.property)) {
     return rowIndex % sourceOrder.length === 0 ? [sourceOrder.length, 1] : [0, 0]
   }
+  if (column.property === "actions") return rowIndex % 2 === 0 ? [2, 1] : [0, 0]
 }
 
 function dateBand({ rowIndex }: { rowIndex: number }) {
@@ -218,24 +224,26 @@ onMounted(() => {
               ></template
             ></el-table-column
           >
-          <el-table-column label="来源" width="90">
-            <template #default="{ row }">{{ row.label }}</template>
+          <el-table-column label="来源" width="130">
+            <template #default="{ row }">{{ row.source.label }}</template>
           </el-table-column>
           <el-table-column v-for="(label, key) in summaryFields" :key="key" :label="label" min-width="135">
             <template #default="{ row }">
               <span
                 :class="{
                   difference:
-                    row.source === 'official' && row.day.status === '核对异常' && row.day.differences.includes(key)
+                    row.source.differences &&
+                    row.day.status === '核对异常' &&
+                    row.day[row.source.differences].includes(key)
                 }"
               >
                 {{ display(row.values?.[key], key) }}
               </span>
             </template>
           </el-table-column>
-          <el-table-column label="操作" width="110" fixed="right">
+          <el-table-column prop="actions" label="操作" width="110" fixed="right">
             <template #default="{ row }">
-              <el-button link type="primary" :disabled="busy || submitting" @click="drill(row.day, row.source)">
+              <el-button link type="primary" :disabled="busy || submitting" @click="drill(row.day, row.source.party)">
                 查看明细
               </el-button>
             </template>
@@ -254,7 +262,7 @@ onMounted(() => {
         v-if="tab === 'detail'"
         :initial-month="month"
         :initial-range="detailRange"
-        :initial-owner="detailSource === 'official' ? undefined : detailSource"
+        :initial-owner="detailSource"
         :from-summary="detailSource !== undefined"
         :initial-status="detailStatus"
         @review-update="updateReview"

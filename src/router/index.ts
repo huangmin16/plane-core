@@ -186,12 +186,25 @@ export const constantRoutes: RouteRecordRaw[] = [
     name: "RailwayReconciliation",
     meta: { title: "12306 对账管理", elIcon: "Tickets" },
     children: [
-      ...(["prepayment", "settlement", "service-fees", "daily-fees"] as const).map((page) => ({
+      {
+        path: "prepayment",
+        name: "Railway-prepayment",
+        component: () => import("@/views/railway-reconciliation/index.vue"),
+        props: { page: "prepayment" },
+        meta: { title: railwayPages.prepayment.title }
+      },
+      {
+        path: "order-management",
+        name: "RailwayOrderManagement",
+        component: () => import("@/views/railway-reconciliation/OrderManagement.vue"),
+        meta: { title: "12306 订单管理" }
+      },
+      ...(["settlement", "service-fees", "daily-fees"] as const).map((page) => ({
         path: page,
         name: "Railway-" + page,
         component: () => import("@/views/railway-reconciliation/index.vue"),
         props: { page },
-        meta: { title: railwayPages[page].title }
+        meta: { title: railwayPages[page].title, hidden: page === "service-fees" }
       })),
       {
         path: "traffic-fees",

@@ -1,7 +1,13 @@
-import { summaryFields, type SummaryDay } from "./ticket-summary"
+import { aggregateTicketSummary, summaryFields, type SummaryDay } from "./ticket-summary"
 import { summarizeServiceFeeDay } from "./service-fee-review"
 import { validateApiFeeQuery, type ApiFeeQuery } from "./api-fees"
 import { editServiceFee } from "./service-fee-edit"
+import {
+  managedOrderTicket,
+  validateOrderOwnerEdit,
+  type ManagedOrderTicket,
+  type OrderOwnerEdit
+} from "./order-management"
 import { monthDates, monthDays, officialDate } from "./client"
 import {
   checkMonthSubmission,
@@ -41,6 +47,7 @@ type Feedback = NonNullable<CheckSnapshot["feedback"]>
 type InvoiceSync = (filter: DayFilter) => Promise<void>
 type Platform = {
   defaultCompanyNo: string
+  updateOrderOwner?: (companyNo: string, edit: OrderOwnerEdit) => Promise<void>
   localApiUsage?: (companyNo: string, query: TrafficFeeQuery) => Promise<LocalApiUsage[]>
   editLocalApiUsage?: (
     filter: DayFilter,
@@ -194,7 +201,40 @@ export function createRailwayService(platform: Platform) {
     if (orderDay?.complete) return new Set(orderDay.sequenceNos.map((id) => id.trim()).filter(Boolean)).size
   }
 
+  async function loadManagedTickets(dates: string[]): Promise<ManagedOrderTicket[]> {
+    const ownersByDate = new Map<string, ReturnType<Platform["localDay"]>>()
+    const result: ManagedOrderTicket[] = []
+    for (const settlementDate of dates) {
+      const tickets = await supplier.orderManagementDay(companyNo, settlementDate)
+      const byOrderDate = new Map<string, TicketLine[]>()
+      for (const ticket of tickets) {
+        const date = officialDate(String(ticket.fields.statisticsDetailDate ?? ""))
+        const rows = byOrderDate.get(date) ?? []
+        rows.push(ticket)
+        byOrderDate.set(date, rows)
+      }
+      for (const [orderDate, rows] of byOrderDate) {
+        let owners = ownersByDate.get(orderDate)
+        if (!owners) {
+          owners = platform.localDay("settlement", { companyNo, date: orderDate })
+          ownersByDate.set(orderDate, owners)
+        }
+        const local = await owners
+        result.push(...rows.map((line) => managedOrderTicket(line, settlementDate, orderDate, local)))
+      }
+    }
+    return result
+  }
+
   return {
+    async updateOrderOwner(edit: OrderOwnerEdit) {
+      validateOrderOwnerEdit(edit)
+      if (!platform.updateOrderOwner) throw new Error("尚未配置订单归属维护")
+      await platform.updateOrderOwner(companyNo, edit)
+    },
+    orderManagement(month: string) {
+      return loadManagedTickets(monthDays(month, shanghaiDate()).reverse())
+    },
     async serviceFeeSummary(month: string) {
       const dates = monthDays(month, shanghaiDate(new Date(Date.now() - 86400000)))
       const official = await supplier.serviceFeeSummary(companyNo, month)
@@ -218,7 +258,17 @@ export function createRailwayService(platform: Platform) {
         supplier.ticketTotals(companyNo, month),
         platform.localTicketSummary?.(companyNo, month)
       ])
-      return monthDays(month, shanghaiDate(new Date(Date.now() - 86400000))).map((date) => {
+      const dates = monthDays(month, shanghaiDate(new Date(Date.now() - 86400000)))
+      const publishedDates = new Set(official.map((row) => row.statisticsDate))
+      const tickets = await loadManagedTickets(dates.filter((date) => publishedDates.has(date)))
+      const ticketsByDate = new Map<string, ManagedOrderTicket[]>()
+      for (const ticket of tickets) {
+        const rows = ticketsByDate.get(ticket.settlementDate) ?? []
+        rows.push(ticket)
+        ticketsByDate.set(ticket.settlementDate, rows)
+      }
+      return dates.map((date) => {
+        const rows = ticketsByDate.get(date) ?? []
         const records = official.filter((row) => row.statisticsDate === date)
         const matches = local?.filter((row) => row.date === date)
         const stored = matches?.length === 1 ? matches[0] : undefined
@@ -235,12 +285,22 @@ export function createRailwayService(platform: Platform) {
         return {
           date,
           official: values,
+          officialGroup: values ? aggregateTicketSummary(rows.filter((row) => row.owner === "group")) : undefined,
+          officialBank: values ? aggregateTicketSummary(rows.filter((row) => row.owner === "bank")) : undefined,
           group: stored?.group,
           bank: stored?.bank,
-          complete: records.length === 1 && stored?.complete === true && !!stored.group && !!stored.bank,
+          complete:
+            records.length === 1 &&
+            stored?.complete === true &&
+            !!stored.group &&
+            !!stored.bank &&
+            rows.every((row) => row.owner !== "other"),
           orderDates: [
             ...new Set(
-              records.map((row) => String(row.statisticsDetailDate ?? "")).filter((date) => /^\d{8}$/.test(date))
+              [
+                ...rows.map((row) => row.orderDate),
+                ...records.map((row) => String(row.statisticsDetailDate ?? ""))
+              ].filter((date) => /^\d{8}$/.test(date))
             )
           ]
         }

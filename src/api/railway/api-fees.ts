@@ -48,8 +48,11 @@ export function apiFeePage(
   localUsage?: AttributedUsage[]
 ): ApiFeePage {
   const pageSize = 10
+  const sortedDailyFees = [...dailyFees].sort((left, right) =>
+    String(left.statisticsDate ?? "").localeCompare(String(right.statisticsDate ?? ""))
+  )
   const result = {
-    rows: dailyFees.slice((page - 1) * pageSize, page * pageSize),
+    rows: sortedDailyFees.slice((page - 1) * pageSize, page * pageSize),
     page,
     pageSize,
     totalPages: Math.ceil(dailyFees.length / pageSize)

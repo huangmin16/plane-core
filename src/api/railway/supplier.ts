@@ -107,7 +107,7 @@ function sumAmounts(rows: Record<string, unknown>[] | undefined, field: string, 
 }
 
 export function createRailwaySupplier(client: ReturnType<typeof createOfficialClient>) {
-  async function ticketsBySettlementDate(filter: DayFilter, orderDate?: string) {
+  async function ticketsBySettlementDate(filter: DayFilter, orderDate?: string, extraFields: string[] = []) {
     const snapshot = await syncTicketDay(client, filter.companyNo, filter.date)
     return snapshot.sources.flatMap(({ kind, rows }) =>
       rows.flatMap((row) => {
@@ -115,7 +115,12 @@ export function createRailwaySupplier(client: ReturnType<typeof createOfficialCl
         return [
           ticketLine(
             row,
-            fieldsOf(row, orderDate ? ticketFields.filter((field) => field !== "statisticsDetailDate") : ticketFields),
+            fieldsOf(
+              row,
+              orderDate
+                ? ticketFields.filter((field) => field !== "statisticsDetailDate")
+                : [...ticketFields, ...extraFields]
+            ),
             kind
           )
         ]
@@ -294,6 +299,9 @@ export function createRailwaySupplier(client: ReturnType<typeof createOfficialCl
     accountMonth(companyNo: string, month: string) {
       const { startDate, endDate } = monthDates(month)
       return accountRange(companyNo, startDate, endDate, monthDays(month, shanghaiDate()))
+    },
+    orderManagementDay(companyNo: string, date: string) {
+      return ticketsBySettlementDate({ companyNo, date }, undefined, ["resignTrainCode"])
     },
     async settlement(filter: DayFilter, settlementDates: string[]) {
       officialDate(filter.date)

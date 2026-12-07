@@ -17,6 +17,9 @@
 
 ## 业务后端契约
 
+- 12306 订单管理调用 `GET /railway-reconciliation/order-management?month=yyyyMM`，由承载后端调用 `orderManagement(month)` 并在项目响应包络中返回 `ManagedOrderTicket[]`。按结账日期采集财务 §2.1–2.3，按订单日期和订单号从 `Platform.localDay("settlement", filter)` 获取归属。票款保留官方整数分，页面按元展示。页面默认筛选未匹配到归属的订单，并在当前账期结果内分页。
+- 修改归属方调用 `POST /railway-reconciliation/order-management`，请求体为 `{ month, orderDate, sequenceNo, owner }`，其中 `owner` 为 `group` 或 `bank`。承载后端通过已认证的写入路由调用 `updateOrderOwner(edit)` 并返回项目响应包络。该服务按上海时区限制为上个月账期。部署方实现 `Platform.updateOrderOwner`，校验订单属于当前企业和所选账期，并按订单日期和订单号将归属写入本地归属数据源。
+
 - `GET /railway-reconciliation/{prepayment|settlement|daily-fees|invoices|orders|service-fees}` 接收 `date`（`yyyyMMdd`），在项目响应包络 `{ code: 0, data }` 内返回对应的 `DayData`。
 - 账户总览调用 `GET /railway-reconciliation/prepayment?month=yyyyMM`。服务端 `accountMonth(month)` 返回实时余额、可选的累计充值总金额、按日费用和所选月份的预付款变动明细。原按日查询仍可传 `date`。余额占比为实时余额除以累计充值总金额，接入时由 `Platform.totalDepositedFen` 查询本系统充值记录。每日费用按对账日期展示预订票款、退订退款、退订手续费、改签手续费、票款净额、出票服务费和 API 实际应付费。每日余额取 §2.14 流水中同一动账日期最新的余额记录，没有记录时留空。可选的 `orderCount` 统计同一日历日期创建的 12306 订单，使用完整订单索引的 `sequenceNos` 去重。索引未就绪时返回空值。每日余额保留接口原值，文档未单独标注其单位。
 - 费用页调用 `GET /railway-reconciliation/daily-fees?month=yyyyMM`，由服务端 `feeMonth(month)` 返回 `FeeMonthData`。月份按对账日期筛选，可以包含上月订单或上个账期在本月出账的记录。查询旧的按日结果时可继续传 `date`。
@@ -65,7 +68,7 @@
 
 ### 票款汇总对账
 
-票款页默认进入汇总对账，原订单核对位于明细对账页签。GET `/railway-reconciliation/ticket-summary?month=yyyyMM` 由承载后端接线到 `service.ticketSummary(month)`。12306 金额与票数来自票款总额查询接口。承载后端通过 `Platform.localTicketSummary` 为每个结账日期提供 `group`（集团）、`bank`（银行）和 `complete`。集团及银行按互不重叠的归属分别汇总同名字段，确认为零的字段填 0。
+票款页默认进入汇总对账，原订单核对位于明细对账页签。GET `/railway-reconciliation/ticket-summary?month=yyyyMM` 由承载后端接线到 `service.ticketSummary(month)`。12306 总额与票数来自票款总额查询接口。`officialGroup`（集团 12306）和 `officialBank`（银行 12306）按结账日期汇总 12306 订改退明细，以订单日期和订单号匹配归属。承载后端通过 `Platform.localTicketSummary` 为每个结账日期提供 `group`（集团）、`bank`（银行）和 `complete`。集团及银行按互不重叠的归属分别汇总同名字段，确认为零的字段填 0。
 
 每个结账日按集团、银行、12306 展示三行。集团与银行逐项相加后与 12306 核对金额和票数，差异标在对应的 12306 值。缺记录、字段缺失、重复日记录或本地尚未完整，均显示待对账，月总额留空。查看明细带入账期及返回记录的订单日期范围；明细按订单日期而汇总按结账日期，两者口径不同，不按结账日期直接过滤订单日期。
 

@@ -14,6 +14,19 @@ it("逐项核对集团与银行之和，净额相等但票数不同仍异常", (
   })
   expect(compareSummary({ ...day, official, bank: undefined }).status).toBe("待对账")
   expect(compareSummary({ ...day, official, bank: { netTicketPrice: 200 } }).status).toBe("待对账")
+  expect(
+    compareSummary({
+      ...day,
+      official,
+      officialGroup: { ...group, netTicketPrice: 250 },
+      officialBank: { ...bank, netTicketPrice: 250 }
+    })
+  ).toMatchObject({
+    status: "核对异常",
+    differences: [],
+    groupDifferences: ["netTicketPrice"],
+    bankDifferences: ["netTicketPrice"]
+  })
 })
 
 it("演示日账净票款为正且重复查询不重复添加明细", async () => {
