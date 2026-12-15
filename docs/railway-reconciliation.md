@@ -10,14 +10,14 @@
 | 12306 对账     | 账期       | 按订票、改签、退票核对金额并分页，超管按账期提交已标记异常    | 财务 §2.1–2.5                                          |
 | 票款与调用费用 | 账期       | 服务费日总额、账期总额、API 调用服务费、逐票明细及 API 日统计 | 财务 §2.6–2.8、§2.20、§2.22                            |
 | 火车流量费核对 | 调用日期   | 按接口类型和结算方统计有效请求次数、占比及分摊费用            | 财务 §2.18、§2.20                                      |
-| 火车发票查询   | 行程结束日 | 查询发票、申请开具或换开                                     | 电子发票管理类 §2.1–2.3                               |
+| 火车发票核对   | 行程结束日 | 查询发票、申请开具或换开                                     | 电子发票管理类 §2.1–2.3                               |
 | 12306 服务费对账 | 订单日   | 汇总核对出票服务费总额和收费次数，逐票核对及提交异常             | 财务 §2.6、§2.7、§2.9                                  |
 
 电子发票管理类 v0.1 的申请、换开、查询以电子客票号和票务凭证类型为条件。服务费发票需要对接实际开票及日采集渠道。员工和成本中心资料可用于企业内映射，结算归属以本地银行／子公司主数据为准。报账提醒使用内部消息通道，财务 §2.10 是服务费已转账通知。
 
 ## 业务后端契约
 
-- 12306 订单管理调用 `GET /railway-reconciliation/order-management?month=yyyyMM`，由承载后端调用 `orderManagement(month)` 并在项目响应包络中返回 `ManagedOrderTicket[]`。按结账日期采集财务 §2.1–2.3，按订单日期和订单号从 `Platform.localDay("settlement", filter)` 获取归属。票款保留官方整数分，页面按元展示。页面默认筛选未匹配到归属的订单，并在当前账期结果内分页。
+- 12306 账单管理调用 `GET /railway-reconciliation/order-management?month=yyyyMM`，由承载后端调用 `orderManagement(month)` 并在项目响应包络中返回 `ManagedOrderTicket[]`。按结账日期采集财务 §2.1–2.3，按订单日期和订单号从 `Platform.localDay("settlement", filter)` 获取归属。票款保留官方整数分，页面按元展示。页面默认筛选未匹配到归属的订单，并在当前账期结果内分页。
 - 修改归属方调用 `POST /railway-reconciliation/order-management`，请求体为 `{ month, orderDate, sequenceNo, owner }`，其中 `owner` 为 `group` 或 `bank`。承载后端通过已认证的写入路由调用 `updateOrderOwner(edit)` 并返回项目响应包络。该服务按上海时区限制为上个月账期。部署方实现 `Platform.updateOrderOwner`，校验订单属于当前企业和所选账期，并按订单日期和订单号将归属写入本地归属数据源。
 
 - `GET /railway-reconciliation/{prepayment|settlement|daily-fees|invoices|orders|service-fees}` 接收 `date`（`yyyyMMdd`），在项目响应包络 `{ code: 0, data }` 内返回对应的 `DayData`。
@@ -58,11 +58,11 @@
 
 未归属的结算方和公司编号显示为空，允许为全部或部分剩余次数手动分配结算方，此时请求带 `fromUnassigned: true`。承载后端在认证企业和调用日范围内锁定本地记录、解析邮政结算方主数据，由回调校验最新归属记录及剩余次数，并在同一事务内保存更新或新归属记录及版本。新增归属记录应分配唯一标识；调减的次数返回未归属。演示修改保存在当前运行实例。
 
-### 火车发票查询
+### 火车发票核对
 
 新增 `/railway-reconciliation/train-invoices` 页面。按电子发票管理类 v0.1 §2.1–2.3 查询、开具申请及换开申请，不伪造分页和账期筛选。后端注册 `POST /railway-reconciliation/train-invoices/query` 和 `POST /railway-reconciliation/train-invoices/actions`，分别衔接 `createTrainInvoiceService(client, identity).query` / `.action`。企业和操作员身份从认证会话取得，证件号与姓名按接口约定 SM4 加密后由 identity 提供，不接受客户端冒充身份。正式接口应实施鉴权及申请幂等。申请成功只代表提交，文档要求1小时后查询开具／换开结果。页面单次申请一张，低于文档20张上限；换开原因按文档传空串。金额与税率保留原值，文档未标注金额单位，不自行换算。文件流由承载后端规范为 Base64；返回 PDF/OFD 文件流后可下载，示例数据不伪造发票文件。
 
-火车发票查询列表现使用 `GET /railway-reconciliation/train-invoices`，搜索参数仅为 `sequenceNo`（订单号）、`issuerName`（开票人）、`subcompanyName`（子公司名称）、`travelEndDate`（yyyy-MM-dd，按天）。后端须从本地订单/开票/子公司索引筛选并返回 `TrainInvoiceListRow[]`，关联官方发票查询结果。`purchaserName`、`subcompanyNo`、`subcompanyName`、`issuerName`、`travelEndTime` 为关联信息，不宣称由 §2.3 查询接口直接返回。每行同时携带 `fileType`、`voucherType` 供文件下载及换开使用。此列表路由须由承载服务实现；演示模式提供12条可筛选记录。
+火车发票核对列表现使用 `GET /railway-reconciliation/train-invoices`，搜索参数仅为 `sequenceNo`（订单号）、`issuerName`（开票人）、`subcompanyName`（子公司名称）、`travelEndDate`（yyyy-MM-dd，按天）。后端须从本地订单/开票/子公司索引筛选并返回 `TrainInvoiceListRow[]`，关联官方发票查询结果。`purchaserName`、`subcompanyNo`、`subcompanyName`、`issuerName`、`travelEndTime` 为关联信息，不宣称由 §2.3 查询接口直接返回。每行同时携带 `fileType`、`voucherType` 供文件下载及换开使用。此列表路由须由承载服务实现；演示模式提供12条可筛选记录。
 
 账户水球的分母现为“本月可用总额（月初余额＋本月充值）”，由 `AccountMonthData.monthlyFunds` 的 `openingBalanceFen` 与 `rechargedFen` 相加得到。后端通过 `Platform.monthlyFunds(companyNo, month)` 提供所选月份的月初余额及当月充值合计（分）；缺失时展示空值，不沿用累计充值金额。演示数据已提供此结构。
 

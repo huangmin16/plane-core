@@ -182,41 +182,30 @@ export const constantRoutes: RouteRecordRaw[] = [
   {
     path: "/railway-reconciliation",
     component: Layouts,
-    redirect: "/railway-reconciliation/prepayment",
+    redirect: "/railway-reconciliation/settlement",
     name: "RailwayReconciliation",
     meta: { title: "12306 对账管理", elIcon: "Tickets" },
     children: [
-      {
-        path: "prepayment",
-        name: "Railway-prepayment",
-        component: () => import("@/views/railway-reconciliation/index.vue"),
-        props: { page: "prepayment" },
-        meta: { title: railwayPages.prepayment.title }
-      },
-      {
-        path: "order-management",
-        name: "RailwayOrderManagement",
-        component: () => import("@/views/railway-reconciliation/OrderManagement.vue"),
-        meta: { title: "12306 订单管理" }
-      },
-      ...(["settlement", "service-fees", "daily-fees"] as const).map((page) => ({
-        path: page,
-        name: "Railway-" + page,
-        component: () => import("@/views/railway-reconciliation/index.vue"),
-        props: { page },
-        meta: { title: railwayPages[page].title, hidden: page === "service-fees" }
+      ...[
+        ["prepayment", "Railway-prepayment", "预付款账户"],
+        ["order-management", "RailwayOrderManagement", "12306 账单管理"],
+        ["settlement", "Railway-settlement", "票款对账"],
+        ["train-invoices", "RailwayTrainInvoiceQuery", "火车发票核对"],
+        ["daily-fees", "Railway-daily-fees", "API 服务费查询"],
+        ["traffic-fees", "RailwayTrafficFees", "火车流量费核对"]
+      ].map(([path, name, title]) => ({
+        path,
+        name,
+        meta: { title },
+        props: { page: path, title },
+        component: () => import("@/views/railway-reconciliation/Review.vue")
       })),
       {
-        path: "traffic-fees",
-        name: "RailwayTrafficFees",
-        component: () => import("@/views/railway-reconciliation/TrafficFees.vue"),
-        meta: { title: "火车流量费核对" }
-      },
-      {
-        path: "train-invoices",
-        name: "RailwayTrainInvoiceQuery",
-        component: () => import("@/views/railway-reconciliation/TrainInvoiceQuery.vue"),
-        meta: { title: "火车发票查询" }
+        path: "service-fees",
+        name: "Railway-service-fees",
+        component: () => import("@/views/railway-reconciliation/index.vue"),
+        props: { page: "service-fees" },
+        meta: { title: railwayPages["service-fees"].title, hidden: true }
       }
     ]
   },
